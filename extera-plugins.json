@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Зимний скин Telegram-мишки с красной мультяшной шапкой Санты: высокая тулья, чёрный контур, пушистая белая опушка и верхняя кисточка.",
+      "description": "Зимний скин Telegram-мишки с компактным золотым бубенчиком и красным бантом на шарфе, розовыми щёчками и снегопадом.",
       "author": "samurajtm",
-      "version": "2.11.0",
+      "version": "2.12.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "488349c5ced6ecf974ada4ea6a5c636e07ca4656e0083dbe45a14d5d9a87ca26",
-      "size": 34201,
-      "updated_at": "2026-12-04T00:00:00Z"
+      "sha256": "6ab62d647c1328a0133cc9917c47f163880ca4ffff4284a83a03482402e4a050",
+      "size": 28857,
+      "updated_at": "2026-12-03T22:57:00Z"
     }
   ]
 }
