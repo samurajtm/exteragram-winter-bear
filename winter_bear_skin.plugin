@@ -186,7 +186,7 @@ class WinterBearSkinPlugin(BasePlugin):
             with urllib.request.urlopen(request, timeout=30) as response:
                 encoded = response.read(900000)
             raw = base64.b64decode(encoded.strip(), validate=True)
-            if len(raw) < 1000 or raw[:2] != b"\\x1f\\x8b":
+            if len(raw) < 1000 or raw[:2] != b"\x1f\x8b":
                 raise ValueError("Скачанный ресурс не является gzip/TGS")
             decoded = gzip.decompress(raw)
             composition = json.loads(decoded.decode("utf-8"))
