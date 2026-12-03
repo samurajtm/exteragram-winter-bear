@@ -544,33 +544,27 @@ class WinterBearSkinPlugin(BasePlugin):
         key = self._identity(view)
         with self._lock:
             old = self._states.get(key)
-            if (
-                skip_if_applied
-                and old is not None
-                and old.get("applied")
-                and old.get("receiver_id") == self._identity(receiver)
-            ):
-                try:
-                    current_animation = receiver.getLottieAnimation()
-                    old_animation = old.get("drawable")
-                    if (
-                        current_animation is not None
-                        and old_animation is not None
-                        and self._identity(current_animation) == self._identity(old_animation)
-                    ):
-                        return
-                except Exception:
-                    pass
+            if old is not None and old.get("receiver_id") == self._identity(receiver):
+                # Retain the first Telegram image location so "Обычный мишка"
+                # can always restore the untouched source animation.
+                old["view"] = view
+                old["receiver"] = receiver
+                old["parent"] = parent
+                old["image_view"] = image_view
+                self._states[key] = old
+                state = old
+            else:
+                state = self._receiver_state(view, receiver, kind, parent, image_view)
+                self._states[key] = state
 
-            self._states[key] = self._receiver_state(
-                view, receiver, kind, parent, image_view
-            )
-
-        self._diagnostic_stage = "Подготовка зимней TGS-анимации"
-        self._last_event = "Мишка обнаружен · готовлю бубенчик за корпусом и под руками"
-        path = self._ensure_asset(view.getContext())
-        if path:
-            self._apply_pending()
+        self._diagnostic_stage = "Подготовка выбранного скина мишки"
+        self._last_event = "Мишка обнаружен · проверяю выбранный вариант"
+        if self._selected_skin != 2:
+            ready = self._ensure_asset(view.getContext())
+            if ready:
+                self._apply_pending()
+        else:
+            self._apply_skin(state)
 
     def _after_gift_cell(self, param):
         self._gift_cell_calls += 1
@@ -653,16 +647,42 @@ class WinterBearSkinPlugin(BasePlugin):
                 self.logger.exception("Could not apply winter TGS to receiver")
 
     def _apply_skin(self, state):
-        if state.get("applied"):
-            return
-        path = self._skin_path
-        if not path or not os.path.isfile(path):
-            return
-
+        skin_key = SKIN_KEYS[self._selected_skin]
         view = state.get("view")
         receiver = state.get("receiver")
         if view is None or receiver is None:
             return
+
+        if skin_key == "original":
+            if state.get("skin_key") == "original":
+                return
+            if state.get("applied"):
+                if state.get("image_location") is None:
+                    raise RuntimeError("Нельзя восстановить исходную анимацию: ImageLocation не сохранён")
+                self._restore_state(state)
+            state["applied"] = False
+            state["drawable"] = None
+            state["skin_key"] = "original"
+            self._diagnostic_stage = "Оригинальная анимация активна"
+            self._last_event = "Показан исходный мишка Telegram без одежды и зимних эффектов"
+            return
+
+        path = self._skin_paths.get(skin_key)
+        if not path or not os.path.isfile(path):
+            return
+        if state.get("applied") and state.get("skin_key") == skin_key:
+            try:
+                current_animation = receiver.getLottieAnimation()
+                old_animation = state.get("drawable")
+                if (
+                    current_animation is not None
+                    and old_animation is not None
+                    and self._identity(current_animation) == self._identity(old_animation)
+                ):
+                    return
+            except Exception:
+                return
+            state["applied"] = False
 
         try:
             if state["kind"] == "gift-cell":
@@ -693,13 +713,12 @@ class WinterBearSkinPlugin(BasePlugin):
 
             receiver.setImageBitmap(drawable)
             state["applied"] = True
+            state["skin_key"] = skin_key
             state["drawable"] = drawable
             self._applied += 1
-            self._diagnostic_stage = "Зимняя модель активна"
-            self._last_event = (
-                f"Модель применена: {state['kind']} · 60 FPS · "
-                "бубенчик следует за корпусом и находится за руками, шарф за корпусом"
-            )
+            self._diagnostic_stage = "Выбранный скин активен"
+            skin_name = SKIN_CHOICES[self._selected_skin]
+            self._last_event = f"Модель применена: {skin_name} · исходная анимация и руки сохранены"
             try:
                 view.invalidate()
                 if state["kind"] == "gift-cell":
@@ -798,16 +817,50 @@ class WinterBearSkinPlugin(BasePlugin):
         except Exception:
             pass
 
+    def _on_skin_change(self, new_index):
+        try:
+            selected = int(new_index)
+        except Exception:
+            selected = 0
+        if selected not in (0, 1, 2):
+            selected = 0
+        self._selected_skin = selected
+        self.set_setting("selected_skin", selected)
+        self._last_event = f"Выбран скин: {SKIN_CHOICES[selected]}"
+        if selected != 2:
+            with self._lock:
+                states = list(self._states.values())
+            if states:
+                try:
+                    self._ensure_asset(states[0]["view"].getContext())
+                except Exception as e:
+                    self._record_error(e)
+        run_on_ui_thread(self._apply_pending)
+
     def create_settings(self):
         details = (
             f"Каталог: {self._bear_catalog} · сообщения: {self._bear_messages} · "
-            f"применено: {self._applied}\n"
-            f"Ценник обновлён: {self._price_updates} · загрузок: {self._download_count}\n"
+            f"применено: {self._applied}\\n"
+            f"Вариант: {SKIN_CHOICES[self._selected_skin]}\\n"
+            f"Загрузок/сборок TGS: {self._download_count}\\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
             f"SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
-            Header(text="Диагностика зимнего скина"),
+            Header(text="Внешний вид мишки"),
+            Selector(
+                key="selected_skin",
+                text="Выбрать мишку",
+                default=0,
+                items=list(SKIN_CHOICES),
+                icon="msg_list",
+                on_change=self._on_skin_change,
+            ),
+            Text(
+                text="Скины сохраняются отдельно",
+                subtext="Новогодний костюм, прежний зимний вариант и оригинальный мишка не заменяют друг друга.",
+            ),
+            Header(text="Диагностика"),
             Text(text="Этап", subtext=self._diagnostic_stage[:90]),
             Text(text="Состояние", subtext=self._last_event[:140]),
             Text(text="Ошибка", subtext=self._last_error[:140] if self._last_error != "—" else "Нет"),
@@ -869,4 +922,4 @@ class WinterBearSkinPlugin(BasePlugin):
             except Exception:
                 pass
         self._send_buttons.clear()
-        self._skin_path = None
+        self._skin_paths = {}\n        self._cache_root = None
