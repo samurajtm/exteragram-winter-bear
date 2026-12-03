@@ -372,6 +372,7 @@ class WinterBearSkinPlugin(BasePlugin):
         transform["r"]={"a":0,"k":0}
         if len(groups)<6:
             raise ValueError("Не удалось создать форму золотого бубенчика")
+        return composition
     def _make_new_year_outfit(self, composition):
         """Dress the original animated bear in a red holiday sweater."""
         layers = composition.get("layers", [])
@@ -523,6 +524,7 @@ class WinterBearSkinPlugin(BasePlugin):
             raise ValueError("Слой одежды потерял привязку к корпусу Body")
         if not any(layer.get("nm") == "Hand R 2" for layer in composition["layers"]):
             raise ValueError("Не найден передний слой руки для корректного перекрытия одежды")
+        return composition
 
     def _receiver_state(self, view, receiver, kind, parent, image_view=None):
         return {
@@ -550,7 +552,8 @@ class WinterBearSkinPlugin(BasePlugin):
                 old["view"] = view
                 old["receiver"] = receiver
                 old["parent"] = parent
-                old["image_view"] = image_view\n                old["kind"] = kind
+                old["image_view"] = image_view
+                old["kind"] = kind
                 self._states[key] = old
                 state = old
             else:
