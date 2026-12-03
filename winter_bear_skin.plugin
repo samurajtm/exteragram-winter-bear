@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Зимний скин Telegram-мишки с компактным золотым бубенчиком и красным бантом на шарфе, розовыми щёчками и снегопадом."
+__description__ = "Зимний скин Telegram-мишки с золотым бубенчиком и красным бантом на шарфе, привязанным к корпусу, с розовыми щёчками и снегопадом."
 __author__ = "samurajtm"
-__version__ = "2.12.0"
+__version__ = "2.13.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -24,7 +24,7 @@ import urllib.request
 BEAR_GIFT_ID = 5170233102089322756
 DISPLAY_PRICE_STARS = 50
 SKIN_ASSET_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
-SKIN_FILE_NAME = "winter_bear_skin_2_12.tgs"
+SKIN_FILE_NAME = "winter_bear_skin_2_13.tgs"
 
 
 class _AfterHook(MethodHook):
@@ -184,7 +184,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = "Загрузка зимней TGS-композиции"
             request = urllib.request.Request(
                 SKIN_ASSET_URL,
-                headers={"User-Agent": "ExteraGram-Winter-Bear/2.12.0"},
+                headers={"User-Agent": "ExteraGram-Winter-Bear/2.13.0"},
             )
             with urllib.request.urlopen(request, timeout=30) as response:
                 encoded = response.read(900000)
@@ -252,8 +252,14 @@ class WinterBearSkinPlugin(BasePlugin):
         )
         if bell is None:
             raise ValueError("Не найден исходный слой для новогоднего бубенчика")
-        if bell.get("parent") != 9:
-            raise ValueError("Новогодний бубенчик должен следовать за слоем Head")
+        body = next(
+            (layer for layer in composition.get("layers", [])
+             if layer.get("nm") == "Body"),
+            None,
+        )
+        if body is None or body.get("ind") is None:
+            raise ValueError("Не найден опорный слой Body для крепления бубенчика")
+        body_index = int(body["ind"])
 
         def smooth_path(name, vertices, closed=True, tension=0.18):
             count = len(vertices)
@@ -318,10 +324,10 @@ class WinterBearSkinPlugin(BasePlugin):
             [0.98,0.10,0.10,1],([0.22,0.015,0.02,1],2.2)))
 
         bell["nm"]="Winter Gold Bell"
-        bell["parent"]=9
+        bell["parent"]=body_index
         bell["shapes"]=groups
-        # The existing Head parent makes the small chest ornament follow the bear.
-        # Its offset covers the old pendant and stays within the 512x512 canvas.
+        # Body is the same moving parent used by Winter Scarf.
+        # The bell therefore follows the torso when the bear hugs itself.
         transform=bell.setdefault("ks",{})
         transform["a"]={"a":0,"k":[0,0,0]}
         transform["p"]={"a":0,"k":[32,90,0]}
@@ -372,7 +378,7 @@ class WinterBearSkinPlugin(BasePlugin):
             )
 
         self._diagnostic_stage = "Подготовка зимней TGS-анимации"
-        self._last_event = "Мишка обнаружен · готовлю бубенчик на шарфе"
+        self._last_event = "Мишка обнаружен · готовлю бубенчик, закреплённый за корпусом"
         path = self._ensure_asset(view.getContext())
         if path:
             self._apply_pending()
@@ -503,7 +509,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = "Зимняя модель активна"
             self._last_event = (
                 f"Модель применена: {state['kind']} · 60 FPS · "
-                "бубенчик на груди, щёки за головой, шарф за корпусом"
+                "бубенчик и шарф следуют за корпусом, щёки за головой"
             )
             try:
                 view.invalidate()
