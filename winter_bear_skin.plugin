@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Нативный зимний образ Telegram-мишки: ледяной мех, шапка Санты с меховой опушкой и помпоном, красный шарф и снежинки."
+__description__ = "Зимний скин медведя с колпаком Санты по оригинальному New Year’s Bear Telegram: свисающий влево кончик, диагональная меховая опушка, помпон, шарф и снег."
 __author__ = "samurajtm"
-__version__ = "2.9.0"
+__version__ = "2.10.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -24,7 +24,7 @@ import urllib.request
 BEAR_GIFT_ID = 5170233102089322756
 DISPLAY_PRICE_STARS = 50
 SKIN_ASSET_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
-SKIN_FILE_NAME = "winter_bear_skin_2_9.tgs"
+SKIN_FILE_NAME = "winter_bear_skin_2_10.tgs"
 
 
 class _AfterHook(MethodHook):
@@ -184,7 +184,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = "Загрузка зимней TGS-композиции"
             request = urllib.request.Request(
                 SKIN_ASSET_URL,
-                headers={"User-Agent": "ExteraGram-Winter-Bear/2.9.0"},
+                headers={"User-Agent": "ExteraGram-Winter-Bear/2.10.0"},
             )
             with urllib.request.urlopen(request, timeout=30) as response:
                 encoded = response.read(900000)
@@ -199,6 +199,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 or composition.get("op") != 180
             ):
                 raise ValueError("Неожиданные параметры TGS-композиции")
+            self._reshape_santa_cap(composition)
             names = {x.get("nm") for x in composition.get("layers", [])}
             required = {
                 "Winter Scarf",
@@ -211,8 +212,15 @@ class WinterBearSkinPlugin(BasePlugin):
                 raise ValueError("Загружен старый вариант аксессуара вместо новой шапки")
 
             os.makedirs(os.path.dirname(path), exist_ok=True)
+            # Пишем обновлённую композицию TGS: исходный медведь и его анимация
+            # остаются нетронутыми, меняется только векторный слой шапки.
+            rendered_tgs = gzip.compress(
+                json.dumps(composition, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                compresslevel=9,
+                mtime=0,
+            )
             with open(temp_path, "wb") as target:
-                target.write(raw)
+                target.write(rendered_tgs)
             os.replace(temp_path, path)
 
             self._download_count += 1
@@ -234,6 +242,264 @@ class WinterBearSkinPlugin(BasePlugin):
         finally:
             with self._download_lock:
                 self._download_in_progress = False
+
+    def _reshape_santa_cap(self, composition):
+        """Replace only the cap artwork with the slouched, left-drooping Telegram reference."""
+        cap = next(
+            (layer for layer in composition.get("layers", [])
+             if layer.get("nm") == "Winter Santa Cap"),
+            None,
+        )
+        if cap is None:
+            raise ValueError("Не найден слой Winter Santa Cap")
+        if cap.get("parent") != 9:
+            raise ValueError("Шапка больше не привязана к слою Head")
+
+        def smooth_path(name, vertices, closed=True, tension=0.20):
+            count = len(vertices)
+            incoming = []
+            outgoing = []
+            for index, point in enumerate(vertices):
+                if not closed and index == 0:
+                    incoming.append([0, 0])
+                else:
+                    previous = vertices[(index - 1) % count]
+                    incoming.append([
+                        (previous[0] - vertices[(index + 1) % count][0]) * tension,
+                        (previous[1] - vertices[(index + 1) % count][1]) * tension,
+                    ])
+                if not closed and index == count - 1:
+                    outgoing.append([0, 0])
+                else:
+                    previous = vertices[(index - 1) % count]
+                    following = vertices[(index + 1) % count]
+                    outgoing.append([
+                        (following[0] - previous[0]) * tension,
+                        (following[1] - previous[1]) * tension,
+                    ])
+            return {
+                "ty": "sh",
+                "nm": name,
+                "ks": {
+                    "a": 0,
+                    "k": {
+                        "i": incoming,
+                        "o": outgoing,
+                        "v": vertices,
+                        "c": closed,
+                    },
+                },
+            }
+
+        def style(kind, name, color, opacity=100, width=None):
+            result = {
+                "ty": kind,
+                "nm": name,
+                "c": {"a": 0, "k": color},
+                "o": {"a": 0, "k": opacity},
+            }
+            if width is not None:
+                result["w"] = {"a": 0, "k": width}
+                result["lc"] = 2
+                result["lj"] = 2
+            return result
+
+        def group(name, path, fill, stroke=None):
+            items = [path, style("fl", name + " fill", fill)]
+            if stroke is not None:
+                items.append(style("st", name + " outline", stroke[0], 100, stroke[1]))
+            items.append({"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}})
+            return {"ty": "gr", "nm": name, "it": items}
+
+        def circle(name, cx, cy, radius, fill, stroke=None):
+            import math
+            vertices = []
+            incoming = []
+            outgoing = []
+            handle = radius * 0.26521648984
+            for index in range(8):
+                angle = -math.pi / 2 + index * math.pi / 4
+                x = cx + math.cos(angle) * radius
+                y = cy + math.sin(angle) * radius
+                vertices.append([round(x, 3), round(y, 3)])
+                tangent = [-math.sin(angle) * handle, math.cos(angle) * handle]
+                outgoing.append([round(tangent[0], 3), round(tangent[1], 3)])
+                incoming.append([round(-tangent[0], 3), round(-tangent[1], 3)])
+            path = {
+                "ty": "sh",
+                "nm": name + " path",
+                "ks": {"a": 0, "k": {
+                    "i": incoming, "o": outgoing, "v": vertices, "c": True,
+                }},
+            }
+            return group(name, path, fill, stroke)
+
+        # The crown is deliberately asymmetrical: it rises over the head and
+        # falls down to the bear's left, like the real New Year's Bear gift.
+        crown_vertices = [
+            [-129, 27], [-143, -13], [-121, -67], [-82, -99],
+            [-31, -115], [10, -103], [43, -77], [60, -55],
+            [46, -41], [12, -34], [-22, -25], [-55, -14],
+            [-84, -2], [-107, 10],
+        ]
+        crown = smooth_path("Santa crown silhouette", crown_vertices, True, 0.19)
+
+        shade_vertices = [
+            [-139, -14], [-121, -66], [-91, -94], [-113, -45],
+            [-117, -5], [-126, 16],
+        ]
+        shade = smooth_path("Velvet folded edge", shade_vertices, True, 0.16)
+
+        highlight_vertices = [
+            [-111, -68], [-82, -96], [-45, -108], [-17, -108],
+        ]
+        highlight = smooth_path("Velvet highlight", highlight_vertices, False, 0.18)
+
+        fur_vertices = [
+            [-116, -2], [-91, -12], [-63, -23], [-34, -34],
+            [-5, -44], [23, -54], [49, -63], [66, -65],
+            [75, -55], [72, -47], [61, -43], [50, -39],
+            [39, -34], [27, -31], [15, -26], [3, -23],
+            [-10, -17], [-23, -14], [-36, -8], [-49, -5],
+            [-62, 1], [-75, 5], [-87, 11], [-101, 14],
+            [-115, 11], [-123, 4],
+        ]
+        fur = smooth_path("Diagonal scalloped fur brim", fur_vertices, True, 0.17)
+
+        seam_vertices = [
+            [-111, -5], [-80, -17], [-48, -28], [-16, -39],
+            [16, -50], [46, -60], [65, -65],
+        ]
+        seam = smooth_path("Fur brim seam", seam_vertices, False, 0.15)
+
+        fabric_fold_vertices = [
+            [-121, -66], [-104, -82], [-80, -96], [-55, -105],
+        ]
+        fabric_fold = smooth_path("Soft velvet fold", fabric_fold_vertices, False, 0.16)
+
+        groups = [
+            group(
+                "Santa crown shadow",
+                crown,
+                [0.34, 0.006, 0.035, 1],
+                ([0.30, 0.004, 0.025, 1], 3.2),
+            ),
+            group(
+                "Santa red velvet",
+                smooth_path("Santa red velvet silhouette", crown_vertices, True, 0.19),
+                [0.86, 0.028, 0.075, 1],
+                ([0.54, 0.008, 0.04, 1], 2.0),
+            ),
+            group(
+                "Velvet shaded fold",
+                shade,
+                [0.53, 0.012, 0.047, 1],
+            ),
+        ]
+
+        shine_group = {
+            "ty": "gr",
+            "nm": "Velvet satin highlight",
+            "it": [
+                highlight,
+                style("st", "Soft red satin glint", [1, 0.40, 0.45, 1], 74, 3.0),
+                {"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}},
+            ],
+        }
+        groups.append(shine_group)
+
+        fold_group = {
+            "ty": "gr",
+            "nm": "Velvet crease",
+            "it": [
+                fabric_fold,
+                style("st", "Muted fabric crease", [0.98, 0.20, 0.27, 1], 54, 2.2),
+                {"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}},
+            ],
+        }
+        groups.append(fold_group)
+
+        groups.extend([
+            group(
+                "White fur brim shadow",
+                smooth_path(
+                    "Fur brim backing",
+                    [[-117, 1], [-91, -9], [-63, -20], [-34, -31],
+                     [-5, -41], [23, -51], [49, -60], [67, -62],
+                     [77, -53], [73, -45], [61, -41], [50, -37],
+                     [39, -32], [27, -29], [15, -24], [3, -21],
+                     [-10, -15], [-23, -12], [-36, -6], [-49, -3],
+                     [-62, 3], [-75, 7], [-87, 13], [-101, 16],
+                     [-115, 13], [-124, 6]],
+                    True, 0.17,
+                ),
+                [0.48, 0.61, 0.72, 1],
+            ),
+            group(
+                "Thick white fur trim",
+                fur,
+                [0.94, 0.97, 1, 1],
+                ([0.60, 0.72, 0.82, 1], 2.2),
+            ),
+        ])
+
+        seam_group = {
+            "ty": "gr",
+            "nm": "Fur seam",
+            "it": [
+                seam,
+                style("st", "Cool shaded seam", [0.72, 0.82, 0.90, 1], 90, 1.8),
+                {"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}},
+            ],
+        }
+        groups.append(seam_group)
+
+        # Rounded pom-pom sits at the low left end of the drooping cap.
+        groups.append(circle(
+            "Pom-pom cool shadow", -132, 29, 21.5,
+            [0.53, 0.65, 0.75, 1],
+        ))
+        groups.append(circle(
+            "White pom-pom", -134, 26, 19.0,
+            [0.99, 0.995, 1, 1],
+            ([0.64, 0.76, 0.86, 1], 2.0),
+        ))
+        groups.append(circle(
+            "Pom-pom soft glint", -141, 19, 5.2,
+            [1, 1, 1, 1],
+        ))
+
+        # A few short curved strokes give the brim and pom-pom a soft fur texture.
+        fur_strokes = [
+            ([[-99, 4], [-91, -1], [-84, -3]], 1.5),
+            ([[-74, -4], [-65, -9], [-57, -11]], 1.4),
+            ([[-45, -14], [-36, -19], [-28, -21]], 1.5),
+            ([[-13, -27], [-5, -31], [4, -34]], 1.4),
+            ([[25, -39], [33, -43], [41, -46]], 1.4),
+            ([[-145, 17], [-139, 12], [-132, 14]], 1.3),
+            ([[-148, 29], [-140, 25], [-134, 29]], 1.2),
+            ([[-141, 39], [-135, 35], [-128, 38]], 1.2),
+        ]
+        for index, (vertices, width) in enumerate(fur_strokes):
+            path = smooth_path("Fur fiber %d" % index, vertices, False, 0.15)
+            groups.append({
+                "ty": "gr",
+                "nm": "Fur fiber %d" % index,
+                "it": [
+                    path,
+                    style("st", "Fur thread %d" % index,
+                          [0.72, 0.82, 0.90, 1], 68, width),
+                    {"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}},
+                ],
+            })
+
+        cap["shapes"] = groups
+        cap["nm"] = "Winter Santa Cap"
+        cap["parent"] = 9
+        if not any(x.get("nm") == "Thick white fur trim" for x in groups):
+            raise ValueError("Не удалось собрать меховую опушку шапки")
+        if not any(x.get("nm") == "Pom-pom cool shadow" for x in groups):
+            raise ValueError("Не удалось собрать помпон шапки")
 
     def _receiver_state(self, view, receiver, kind, parent, image_view=None):
         return {
