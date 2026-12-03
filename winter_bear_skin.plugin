@@ -8,7 +8,7 @@ __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
 __category__ = "media"
 
-from base_plugin import BasePlugin
+from base_plugin import BasePlugin, MethodHook
 from hook_utils import find_class
 from java import jclass
 from types import SimpleNamespace
@@ -16,6 +16,17 @@ from types import SimpleNamespace
 BEAR_GIFT_ID = 5170233102089322756
 FRAME_COUNT = 8
 FRAME_MS = 120
+
+
+class _AfterHook(MethodHook):
+    """Адаптер callback для документированного Xposed API ExteraGram."""
+
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def after_hooked_method(self, param):
+        self.callback(param)
 
 
 class WinterBearSkinPlugin(BasePlugin):
@@ -41,7 +52,7 @@ class WinterBearSkinPlugin(BasePlugin):
             adapter_cls = find_class("org.telegram.ui.Components.UniversalAdapter")
             if adapter_cls is not None:
                 adapter_hooks = self.hook_all_methods(
-                    adapter_cls, "onBindViewHolder", after=self._after_universal_bind
+                    adapter_cls, "onBindViewHolder", _AfterHook(self._after_universal_bind)
                 )
                 if adapter_hooks:
                     self._adapter_hook_count = len(adapter_hooks)
@@ -60,7 +71,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 factory_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell$Factory")
                 if factory_cls is not None:
                     factory_hooks = self.hook_all_methods(
-                        factory_cls, "bindView", after=self._after_factory_bind
+                        factory_cls, "bindView", _AfterHook(self._after_factory_bind)
                     )
                     if factory_hooks:
                         self._factory_hook_count = len(factory_hooks)
@@ -74,7 +85,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 cell_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
                 if cell_cls is not None:
                     cell_hooks = self.hook_all_methods(
-                        cell_cls, "setStarsGift", after=self._after_bind
+                        cell_cls, "setStarsGift", _AfterHook(self._after_bind)
                     )
                     if cell_hooks:
                         self._cell_hook_count = len(cell_hooks)
