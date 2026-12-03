@@ -249,12 +249,13 @@ class WinterBearSkinPlugin(BasePlugin):
             "drawable": None,
         }
 
-    def _register_target(self, view, receiver, kind, parent, image_view=None):
+    def _register_target(self, view, receiver, kind, parent, image_view=None, skip_if_applied=False):
         key = self._identity(view)
         with self._lock:
             old = self._states.get(key)
             if (
-                old is not None
+                skip_if_applied
+                and old is not None
                 and old.get("applied")
                 and old.get("receiver_id") == self._identity(receiver)
             ):
@@ -276,6 +277,11 @@ class WinterBearSkinPlugin(BasePlugin):
             cell = param.thisObject
             gift = param.args[0] if param.args else None
             gift_id = self._gift_id(gift)
+            if gift_id != BEAR_GIFT_ID:
+                try:
+                    gift_id = int(cell.getGiftId())
+                except Exception:
+                    pass
             if gift_id != BEAR_GIFT_ID:
                 with self._lock:
                     self._states.pop(self._identity(cell), None)
@@ -316,7 +322,7 @@ class WinterBearSkinPlugin(BasePlugin):
             if receiver is None:
                 return
             self._bear_messages += 1
-            self._register_target(cell, receiver, "chat-action", message)
+            self._register_target(cell, receiver, "chat-action", message, skip_if_applied=True)
         except Exception as e:
             self._diagnostic_stage = "Обработка ChatActionCell.setMessageObject"
             self._record_error(e)
