@@ -22,7 +22,6 @@ class _AfterHook(MethodHook):
     """Адаптер callback для документированного Xposed API ExteraGram."""
 
     def __init__(self, callback):
-        super().__init__()
         self.callback = callback
 
     def after_hooked_method(self, param):
