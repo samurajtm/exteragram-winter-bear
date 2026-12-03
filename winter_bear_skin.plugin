@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
 __author__ = "samurajtm"
-__version__ = "2.4.3"
+__version__ = "2.4.4"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -12,6 +12,7 @@ from base_plugin import BasePlugin, MethodHook
 from hook_utils import find_class
 from java import jclass
 from ui.settings import Header, Text
+from android_utils import copy_to_clipboard
 import traceback
 
 BEAR_GIFT_ID = 5170233102089322756
@@ -41,7 +42,8 @@ class WinterBearSkinPlugin(BasePlugin):
         self._adapter_bind_count = 0
         self._bind_count = 0
         self._bear_count = 0
-        self._last_event = "Плагин загружен, ищем UniversalAdapter"
+        self._diagnostic_stage = "Запуск плагина"
+        self._last_event = "Плагин загружен; поиск хука"
         self._last_arg = "—"
         self._last_error = "—"
         self._last_traceback = "Полный стек пока не записан"
@@ -102,6 +104,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 + self._cell_hook_count
             )
             if self._hook_installed:
+                self._diagnostic_stage = "Хук установлен"
                 self.logger.info(self._last_event)
             else:
                 self._last_event = "Не удалось установить ни один хук каталога"
@@ -112,7 +115,9 @@ class WinterBearSkinPlugin(BasePlugin):
             self.logger.exception("Hook installation failed")
 
     def _record_error(self, error):
-        self._last_error = str(error)[:240]
+        error_type = type(error).__name__
+        message = str(error).replace("\n", " ").strip()
+        self._last_error = f"{error_type}: {message}"[:110]
         try:
             self._last_traceback = traceback.format_exc()[-1800:]
         except Exception:
@@ -134,24 +139,35 @@ class WinterBearSkinPlugin(BasePlugin):
             source = "не определён"
 
         details = (
-            f"Хук: {'установлен' if self._hook_installed else 'не установлен'}"
-            f" · источник: {source}"
-            f" · вызовов адаптера: {self._adapter_bind_count}"
-            f" · карточек подарков: {self._bind_count}"
-            f" · мишек: {self._bear_count}"
+            f"Хук: {'да' if self._hook_installed else 'нет'} · {source}"
+            f"\\nАдаптер: {self._adapter_bind_count} · карточки: {self._bind_count} · мишки: {self._bear_count}"
         )
         return [
             Header(text="Диагностика"),
-            Text(text=self._last_event, subtext=details),
-            Text(text="Последний аргумент", subtext=self._last_arg),
-            Text(text="Последняя ошибка", subtext=self._last_error),
-            Text(text="Полный стек ошибки", subtext=self._last_traceback),
-            Text(
-                text="Обновить диагностику",
-                subtext="Перечитать счётчики и последнее событие",
-                on_click=self._refresh_diagnostics,
-            ),
+            Text(text="Текущий этап", subtext=self._diagnostic_stage[:55]),
+            Text(text="Состояние", subtext=self._last_event[:75]),
+            Text(text="Ошибка", subtext=self._last_error[:110] if self._last_error != "—" else "Нет"),
+            Text(text="Скопировать диагностику", subtext="Нажми, чтобы скопировать подробности и отправить их сюда", on_click=self._copy_diagnostics),
+            Text(text="Обновить диагностику", subtext=details, on_click=self._refresh_diagnostics),
         ]
+    
+    def _copy_diagnostics(self, view=None):
+        report = (
+            "Winter Bear Skin 2.4.4\\n"
+            f"Этап: {self._diagnostic_stage}\\n"
+            f"Событие: {self._last_event}\\n"
+            f"Хук: {self._hook_installed}; adapter={self._adapter_hook_count}; factory={self._factory_hook_count}; cell={self._cell_hook_count}\\n"
+            f"Вызовы адаптера: {self._adapter_bind_count}; карточки: {self._bind_count}; мишки: {self._bear_count}\\n"
+            f"Аргумент: {self._last_arg}\\n"
+            f"Ошибка: {self._last_error}\\n"
+            f"Стек: {self._last_traceback}"
+        )
+        try:
+            copy_to_clipboard(report)
+            self._last_event = "Диагностика скопирована"
+        except Exception as e:
+            self._last_event = "Не удалось скопировать диагностику"
+            self._record_error(e)
 
     def on_plugin_unload(self):
         for animation in list(self._animations.values()):
@@ -196,6 +212,7 @@ class WinterBearSkinPlugin(BasePlugin):
     def _after_universal_bind(self, param):
         self._adapter_bind_count += 1
         try:
+            self._diagnostic_stage = "Чтение карточки подарка"
             args = param.args
             if args is None or len(args) < 2:
                 self._last_event = "onBindViewHolder вызван без ViewHolder и позиции"
@@ -294,14 +311,16 @@ class WinterBearSkinPlugin(BasePlugin):
 
         image = cell.imageView
         self._bear_count += 1
-        self._last_event = "Мишка найден; создаём анимацию"
+        self._diagnostic_stage = "Создание анимации"
+        self._last_event = "Мишка найден; создаю анимацию"
         animation = self._make_animation(image)
         image.setImageDrawable(animation)
         animation.setCallback(image)
         animation.start()
         image.invalidate()
         self._animations[key] = animation
-        self._last_event = f"Анимация применена к мишке через {source}"
+        self._diagnostic_stage = "Готово"
+        self._last_event = "Анимация применена"
 
     def _make_animation(self, image):
         AnimationDrawable = jclass("android.graphics.drawable.AnimationDrawable")
