@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Зимний скин Telegram-мишки с золотым бубенчиком и красным бантом на шарфе, привязанным к корпусу, с розовыми щёчками и снегопадом.",
+      "description": "Зимний скин Telegram-мишки с золотым бубенчиком за руками, красным бантом на шарфе, розовыми щёчками и снегопадом.",
       "author": "samurajtm",
-      "version": "2.13.0",
+      "version": "2.14.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "c546975d96a89161c7108569f63eae6af72fd3db086fcc97f6851e52b9973308",
-      "size": 29105,
-      "updated_at": "2026-12-04T02:25:00Z"
+      "sha256": "53703d02746c21314c0a48d2a36efd6bc5135531518ddcef6872d3ba75ad9420",
+      "size": 29860,
+      "updated_at": "2026-12-04T03:05:00Z"
     }
   ]
 }
