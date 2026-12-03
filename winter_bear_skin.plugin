@@ -883,6 +883,7 @@ class WinterBearSkinPlugin(BasePlugin):
     def _copy_diagnostics(self, view=None):
         report = (
             f"Winter Bear Skin {__version__}\n"
+            f"Скин: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Этап: {self._diagnostic_stage}\n"
             f"Событие: {self._last_event}\n"
             f"GiftCell hooks/calls: {self._gift_cell_hooks}/{self._gift_cell_calls}\n"
