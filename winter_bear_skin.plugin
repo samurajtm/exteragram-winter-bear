@@ -169,94 +169,97 @@ class WinterBearSkinPlugin(BasePlugin):
                 candidate = cls._read_field(candidate, "gift")
         return None
 
-    def _cache_path(self, context):
-        if self._skin_path:
-            return self._skin_path
+    def _cache_path(self, context, file_name):
         root = str(context.getCacheDir().getAbsolutePath())
-        self._skin_path = os.path.join(root, SKIN_FILE_NAME)
-        return self._skin_path
+        return os.path.join(root, file_name)
 
     def _ensure_asset(self, context):
-        path = self._cache_path(context)
-        if os.path.isfile(path) and os.path.getsize(path) > 1024:
-            return path
+        root = str(context.getCacheDir().getAbsolutePath())
+        self._cache_root = root
+        paths = {
+            key: self._cache_path(context, file_name)
+            for key, file_name in SKIN_FILES.items()
+        }
+        if all(os.path.isfile(path) and os.path.getsize(path) > 1024 for path in paths.values()):
+            self._skin_paths = paths
+            self._download_failed = False
+            return True
 
         with self._download_lock:
-            if self._download_failed:
-                return None
-            if self._download_in_progress:
-                return None
+            if self._download_failed or self._download_in_progress:
+                return False
             self._download_in_progress = True
 
         threading.Thread(
             target=self._download_asset,
-            args=(path,),
+            args=(root,),
             name="WinterBearSkinDownload",
             daemon=True,
         ).start()
-        return None
+        return False
 
-    def _download_asset(self, path):
-        temp_path = path + ".tmp"
+    def _download_asset(self, root):
+        temp_paths = []
         try:
-            self._diagnostic_stage = "Загрузка зимней TGS-композиции"
+            self._diagnostic_stage = "Загрузка исходной TGS-анимации"
             request = urllib.request.Request(
                 SKIN_ASSET_URL,
-                headers={"User-Agent": "ExteraGram-Winter-Bear/2.14.0"},
+                headers={"User-Agent": "ExteraGram-Winter-Bear/2.15.0"},
             )
             with urllib.request.urlopen(request, timeout=30) as response:
                 encoded = response.read(900000)
             raw = base64.b64decode(encoded.strip(), validate=True)
             if len(raw) < 1000 or raw[:2] != b"\x1f\x8b":
                 raise ValueError("Скачанный ресурс не является gzip/TGS")
-            composition = json.loads(gzip.decompress(raw).decode("utf-8"))
+            source = json.loads(gzip.decompress(raw).decode("utf-8"))
             if (
-                composition.get("w") != 512
-                or composition.get("h") != 512
-                or composition.get("fr") != 60
-                or composition.get("op") != 180
+                source.get("w") != 512
+                or source.get("h") != 512
+                or source.get("fr") != 60
+                or source.get("op") != 180
             ):
                 raise ValueError("Неожиданные параметры TGS-композиции")
-            self._reshape_winter_bell(composition)
-            names = {x.get("nm") for x in composition.get("layers", [])}
-            required = {
-                "Winter Scarf",
-                "Winter Gold Bell",
-                "Winter Rosy Cheeks",
+
+            # Каждый вариант собирается из собственной копии исходника.
+            # Новый костюм не перезаписывает зимний скин 2.14.0.
+            variants = {
+                "new_year": self._make_new_year_outfit(copy.deepcopy(source)),
+                "winter": self._reshape_winter_bell(copy.deepcopy(source)),
             }
-            if not required.issubset(names):
-                raise ValueError("В TGS отсутствуют обязательные зимние слои")
-            if "Winter Santa Cap" in names or "Winter Candy Cane" in names or "Winter Santa Hat" in names:
-                raise ValueError("В TGS остался старый слой шапки вместо компактного бубенчика")
+            paths = {}
+            for skin_key, composition in variants.items():
+                rendered_tgs = gzip.compress(
+                    json.dumps(composition, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                    compresslevel=9,
+                    mtime=0,
+                )
+                path = os.path.join(root, SKIN_FILES[skin_key])
+                temp_path = path + ".tmp"
+                temp_paths.append(temp_path)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(temp_path, "wb") as target:
+                    target.write(rendered_tgs)
+                os.replace(temp_path, path)
+                paths[skin_key] = path
 
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            # Пишем обновлённую композицию TGS: исходный медведь и его анимация
-            # остаются нетронутыми, заменяется только слой головного аксессуара на бубенчик.
-            rendered_tgs = gzip.compress(
-                json.dumps(composition, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-                compresslevel=9,
-                mtime=0,
-            )
-            with open(temp_path, "wb") as target:
-                target.write(rendered_tgs)
-            os.replace(temp_path, path)
-
-            self._download_count += 1
+            self._skin_paths = paths
+            self._download_count += len(paths)
             self._download_failed = False
-            self._diagnostic_stage = "Зимняя TGS-композиция загружена"
-            self._last_event = f"Ресурс готов · {len(rendered_tgs)} байт · 60 FPS · 180 кадров"
+            self._diagnostic_stage = "Варианты TGS-композиции подготовлены"
+            self._last_event = "Готовы новогодний костюм и сохранённый зимний скин с бубенчиком"
             run_on_ui_thread(self._apply_pending)
         except Exception as e:
             self._download_failed = True
-            self._diagnostic_stage = "Загрузка зимней TGS-композиции"
+            self._diagnostic_stage = "Подготовка вариантов TGS-композиции"
             self._record_error(e)
-            self._last_event = "Не удалось загрузить зимнюю TGS-композицию"
+            self._last_event = "Не удалось подготовить варианты TGS-анимации"
             self.logger.exception("Winter TGS download/validation failed")
-            try:
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
-            except Exception:
-                pass
+            for temp_path in temp_paths:
+                try:
+                    if os.path.exists(temp_path):
+                        os.remove(temp_path)
+                except Exception:
+                    pass
         finally:
             with self._download_lock:
                 self._download_in_progress = False
