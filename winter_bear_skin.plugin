@@ -140,7 +140,7 @@ class WinterBearSkinPlugin(BasePlugin):
 
         details = (
             f"Хук: {'да' if self._hook_installed else 'нет'} · {source}"
-            f"\\nАдаптер: {self._adapter_bind_count} · карточки: {self._bind_count} · мишки: {self._bear_count}"
+            f"\nАдаптер: {self._adapter_bind_count} · карточки: {self._bind_count} · мишки: {self._bear_count}"
         )
         return [
             Header(text="Диагностика"),
@@ -153,13 +153,13 @@ class WinterBearSkinPlugin(BasePlugin):
     
     def _copy_diagnostics(self, view=None):
         report = (
-            "Winter Bear Skin 2.4.4\\n"
-            f"Этап: {self._diagnostic_stage}\\n"
-            f"Событие: {self._last_event}\\n"
-            f"Хук: {self._hook_installed}; adapter={self._adapter_hook_count}; factory={self._factory_hook_count}; cell={self._cell_hook_count}\\n"
-            f"Вызовы адаптера: {self._adapter_bind_count}; карточки: {self._bind_count}; мишки: {self._bear_count}\\n"
-            f"Аргумент: {self._last_arg}\\n"
-            f"Ошибка: {self._last_error}\\n"
+            "Winter Bear Skin 2.4.4\n"
+            f"Этап: {self._diagnostic_stage}\n"
+            f"Событие: {self._last_event}\n"
+            f"Хук: {self._hook_installed}; adapter={self._adapter_hook_count}; factory={self._factory_hook_count}; cell={self._cell_hook_count}\n"
+            f"Вызовы адаптера: {self._adapter_bind_count}; карточки: {self._bind_count}; мишки: {self._bear_count}\n"
+            f"Аргумент: {self._last_arg}\n"
+            f"Ошибка: {self._last_error}\n"
             f"Стек: {self._last_traceback}"
         )
         try:
