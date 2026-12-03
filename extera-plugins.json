@@ -10,7 +10,7 @@
       "name": "Winter Bear Skin",
       "description": "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Только визуально, без изменения данных Telegram.",
       "author": "samurajtm",
-      "version": "2.4.1",
+      "version": "2.4.2",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "51a32af179e383f9dd285965f7d6371cf5546e4977e5cc47db771d7ffd1519b6",
-      "size": 16807,
-      "updated_at": "2026-12-04T00:35:00Z"
+      "sha256": "2a464b8e1110d4e95e06dc070d42d365a4278c4d32f2a4e6e070bef6754b592a",
+      "size": 17108,
+      "updated_at": "2026-12-04T00:45:00Z"
     }
   ]
 }
