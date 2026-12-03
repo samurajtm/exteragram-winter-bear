@@ -840,9 +840,9 @@ class WinterBearSkinPlugin(BasePlugin):
     def create_settings(self):
         details = (
             f"Каталог: {self._bear_catalog} · сообщения: {self._bear_messages} · "
-            f"применено: {self._applied}\\n"
-            f"Вариант: {SKIN_CHOICES[self._selected_skin]}\\n"
-            f"Загрузок/сборок TGS: {self._download_count}\\n"
+            f"применено: {self._applied}\n"
+            f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
+            f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
             f"SendGiftSheet={self._send_sheet_hooks}"
         )
@@ -922,4 +922,5 @@ class WinterBearSkinPlugin(BasePlugin):
             except Exception:
                 pass
         self._send_buttons.clear()
-        self._skin_paths = {}\n        self._cache_root = None
+        self._skin_paths = {}
+        self._cache_root = None
