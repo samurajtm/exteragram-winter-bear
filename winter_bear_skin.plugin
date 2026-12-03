@@ -372,6 +372,158 @@ class WinterBearSkinPlugin(BasePlugin):
         transform["r"]={"a":0,"k":0}
         if len(groups)<6:
             raise ValueError("Не удалось создать форму золотого бубенчика")
+    def _make_new_year_outfit(self, composition):
+        """Dress the original animated bear in a red holiday sweater."""
+        layers = composition.get("layers", [])
+        sweater = next((layer for layer in layers if layer.get("nm") == "Winter Scarf"), None)
+        if sweater is None:
+            raise ValueError("Не найден исходный слой Winter Scarf для новогодней одежды")
+
+        # Reuse the body's existing clothing layer and its exact z-order.
+        # The bear's original animated hands remain in front of the sweater.
+        remove_names = {
+            "Floating Snowflake 1", "Floating Snowflake 2",
+            "Floating Snowflake 3", "Floating Snowflake 4",
+            "Winter Santa Cap", "Winter Rosy Cheeks", "Winter Scarf Tail",
+        }
+        composition["layers"] = [
+            layer for layer in layers
+            if layer is sweater or layer.get("nm") not in remove_names
+        ]
+        sweater["nm"] = "New Year Sweater"
+
+        def path(name, vertices, closed=True, tension=0.13):
+            count = len(vertices)
+            incoming, outgoing = [], []
+            for index, point in enumerate(vertices):
+                previous = vertices[index - 1] if index > 0 else (vertices[-1] if closed else point)
+                following = vertices[index + 1] if index < count - 1 else (vertices[0] if closed else point)
+                incoming.append([
+                    (previous[0] - following[0]) * tension,
+                    (previous[1] - following[1]) * tension,
+                ] if closed or index > 0 else [0, 0])
+                outgoing.append([
+                    (following[0] - previous[0]) * tension,
+                    (following[1] - previous[1]) * tension,
+                ] if closed or index < count - 1 else [0, 0])
+            return {
+                "ty": "sh",
+                "nm": name,
+                "ks": {"a": 0, "k": {"i": incoming, "o": outgoing, "v": vertices, "c": closed}},
+            }
+
+        def make_group(name, vertices, fill=None, stroke=None, width=2.0, closed=True, opacity=100):
+            items = [path(name + " path", vertices, closed)]
+            if fill is not None:
+                items.append({
+                    "ty": "fl", "nm": name + " fill",
+                    "c": {"a": 0, "k": fill}, "o": {"a": 0, "k": opacity},
+                })
+            if stroke is not None:
+                items.append({
+                    "ty": "st", "nm": name + " outline",
+                    "c": {"a": 0, "k": stroke}, "o": {"a": 0, "k": 100},
+                    "w": {"a": 0, "k": width}, "lc": 2, "lj": 2,
+                })
+            items.append({"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}})
+            return {"ty": "gr", "nm": name, "it": items}
+
+        red = [0.78, 0.025, 0.075, 1]
+        red_light = [0.94, 0.055, 0.11, 1]
+        red_dark = [0.32, 0.008, 0.035, 1]
+        fur = [0.96, 0.98, 1.0, 1]
+        fur_shadow = [0.62, 0.74, 0.84, 1]
+        gold = [1.0, 0.70, 0.18, 1]
+        groups = [
+            make_group(
+                "Left sweater sleeve",
+                [[-38,-22],[-53,-19],[-68,-8],[-73,10],[-67,29],[-56,41],[-47,32],[-42,12]],
+                red, red_dark, 2.7,
+            ),
+            make_group(
+                "Right sweater sleeve",
+                [[38,-22],[53,-19],[68,-8],[73,10],[67,29],[56,41],[47,32],[42,12]],
+                red, red_dark, 2.7,
+            ),
+            make_group(
+                "Holiday sweater body",
+                [[-48,-25],[-34,-34],[-18,-31],[0,-23],[18,-31],[34,-34],[48,-25],
+                 [55,-5],[51,24],[46,68],[37,101],[25,111],[-25,111],[-37,101],
+                 [-46,68],[-51,24],[-55,-5]],
+                red_light, red_dark, 3.0,
+            ),
+            make_group(
+                "Sweater left knit shadow",
+                [[-39,-17],[-31,-23],[-27,82],[-31,96],[-39,88]],
+                red, None,
+            ),
+            make_group(
+                "Sweater right knit shadow",
+                [[39,-17],[31,-23],[27,82],[31,96],[39,88]],
+                red, None,
+            ),
+            make_group(
+                "White fur collar",
+                [[-39,-27],[-27,-40],[-14,-35],[0,-27],[14,-35],[27,-40],[39,-27],
+                 [27,-9],[0,-2],[-27,-9]],
+                fur, fur_shadow, 2.0,
+            ),
+            make_group(
+                "White fur hem",
+                [[-38,91],[-26,95],[-13,93],[0,96],[13,93],[26,95],[38,91],
+                 [34,107],[20,112],[0,109],[-20,112],[-34,107]],
+                fur, fur_shadow, 1.8,
+            ),
+            make_group(
+                "Left fur cuff",
+                [[-71,20],[-64,25],[-54,21],[-50,34],[-59,42],[-69,35]],
+                fur, fur_shadow, 1.6,
+            ),
+            make_group(
+                "Right fur cuff",
+                [[71,20],[64,25],[54,21],[50,34],[59,42],[69,35]],
+                fur, fur_shadow, 1.6,
+            ),
+            make_group(
+                "Sweater front placket",
+                [[-5,-8],[5,-8],[5,94],[-5,94]],
+                [0.58,0.015,0.055,1], None,
+            ),
+            make_group(
+                "Sweater front seam",
+                [[0,-3],[0,91]],
+                None, fur_shadow, 2.0, False, 85,
+            ),
+        ]
+
+        def add_button(cx, cy, radius, name):
+            points = []
+            for step in range(8):
+                angle = step * math.pi / 4.0
+                points.append([cx + radius * math.cos(angle), cy + radius * math.sin(angle)])
+            return make_group(name, points, gold, [0.45,0.20,0.025,1], 1.2)
+
+        groups.extend([
+            add_button(0, 22, 3.3, "Top gold button"),
+            add_button(0, 49, 3.3, "Middle gold button"),
+            add_button(0, 76, 3.3, "Lower gold button"),
+            make_group(
+                "Left chest snowflake stitching",
+                [[-25,12],[-25,29],[-33,20],[-17,20],[-31,28],[-19,12]],
+                None, fur, 2.0, False,
+            ),
+            make_group(
+                "Right chest snowflake stitching",
+                [[25,12],[25,29],[17,20],[33,20],[19,28],[31,12]],
+                None, fur, 2.0, False,
+            ),
+        ])
+        sweater["shapes"] = groups
+        if sweater.get("parent") != 12:
+            raise ValueError("Слой одежды потерял привязку к корпусу Body")
+        if not any(layer.get("nm") == "Hand R 2" for layer in composition["layers"]):
+            raise ValueError("Не найден передний слой руки для корректного перекрытия одежды")
+
     def _receiver_state(self, view, receiver, kind, parent, image_view=None):
         return {
             "view": view,
