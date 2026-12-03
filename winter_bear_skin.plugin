@@ -226,7 +226,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._download_count += 1
             self._download_failed = False
             self._diagnostic_stage = "Зимняя TGS-композиция загружена"
-            self._last_event = f"Ресурс готов · {len(raw)} байт · 60 FPS · 180 кадров"
+            self._last_event = f"Ресурс готов · {len(rendered_tgs)} байт · 60 FPS · 180 кадров"
             run_on_ui_thread(self._apply_pending)
         except Exception as e:
             self._download_failed = True
@@ -260,19 +260,24 @@ class WinterBearSkinPlugin(BasePlugin):
             incoming = []
             outgoing = []
             for index, point in enumerate(vertices):
+                previous = (
+                    vertices[index - 1] if index > 0
+                    else (vertices[-1] if closed else point)
+                )
+                following = (
+                    vertices[index + 1] if index < count - 1
+                    else (vertices[0] if closed else point)
+                )
                 if not closed and index == 0:
                     incoming.append([0, 0])
                 else:
-                    previous = vertices[(index - 1) % count]
                     incoming.append([
-                        (previous[0] - vertices[(index + 1) % count][0]) * tension,
-                        (previous[1] - vertices[(index + 1) % count][1]) * tension,
+                        (previous[0] - following[0]) * tension,
+                        (previous[1] - following[1]) * tension,
                     ])
                 if not closed and index == count - 1:
                     outgoing.append([0, 0])
                 else:
-                    previous = vertices[(index - 1) % count]
-                    following = vertices[(index + 1) % count]
                     outgoing.append([
                         (following[0] - previous[0]) * tension,
                         (following[1] - previous[1]) * tension,
