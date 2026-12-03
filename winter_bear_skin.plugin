@@ -290,7 +290,7 @@ class WinterBearSkinPlugin(BasePlugin):
             image_view = cell.imageView
             receiver = image_view.getImageReceiver()
             self._bear_catalog += 1
-            self._register_target(cell, receiver, "gift-cell", gift, image_view)
+            self._register_target(cell, receiver, "gift-cell", gift, image_view, skip_if_applied=True)
 
             # Это только локальная надпись интерфейса. gift.stars не изменяется,
             # серверная цена и реальное списание Telegram остаются прежними.
