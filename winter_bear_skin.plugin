@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
 __author__ = "samurajtm"
-__version__ = "2.4.1"
+__version__ = "2.4.2"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -309,6 +309,12 @@ class WinterBearSkinPlugin(BasePlugin):
     def _paint(color, stroke=0):
         Paint = jclass("android.graphics.Paint")
         p = Paint(Paint.ANTI_ALIAS_FLAG)
+        # Android Paint.setColor expects a signed Java 32-bit ARGB int.
+        # Keep Python's unsigned 0xAARRGGBB literals from being treated
+        # as an invalid bridge/resource identifier.
+        color = int(color) & 0xFFFFFFFF
+        if color >= 0x80000000:
+            color -= 0x100000000
         p.setColor(color)
         if stroke:
             p.setStyle(Paint.Style.STROKE)
