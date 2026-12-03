@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
 __author__ = "samurajtm"
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -11,6 +11,7 @@ __category__ = "media"
 from base_plugin import BasePlugin
 from hook_utils import find_class
 from java import jclass
+from types import SimpleNamespace
 
 BEAR_GIFT_ID = 5170233102089322756
 FRAME_COUNT = 8
@@ -21,14 +22,44 @@ class WinterBearSkinPlugin(BasePlugin):
     def on_plugin_load(self):
         self._frames = None
         self._animations = {}
-        cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
-        if cls is None:
-            self.logger.error("GiftSheet.GiftCell not found")
-            return
-        if not self.hook_all_methods(cls, "setStarsGift", after=self._after_bind):
-            self.logger.error("GiftCell.setStarsGift hook failed")
-            return
-        self.logger.info("Local Teddy Bear skin hook installed")
+        self._hook_installed = False
+        self._hook_count = 0
+        self._bind_count = 0
+        self._bear_count = 0
+        self._last_event = "Плагин загружен, проверяем класс GiftCell"
+        self._last_arg = "—"
+        self._last_error = "—"
+        try:
+            cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
+            if cls is None:
+                self._last_event = "Класс GiftCell не найден"
+                self.logger.error("GiftSheet.GiftCell not found")
+                return
+            hooks = self.hook_all_methods(cls, "setStarsGift", after=self._after_bind)
+            if not hooks:
+                self._last_event = "Не удалось установить хук setStarsGift"
+                self.logger.error("GiftCell.setStarsGift hook failed")
+                return
+            self._hook_installed = True
+            self._hook_count = len(hooks)
+            self._last_event = f"Хук установлен; вариантов метода: {self._hook_count}"
+            self.logger.info(self._last_event)
+        except Exception as e:
+            self._last_event = "Ошибка при установке хука"
+            self._last_error = str(e)[:240]
+            self.logger.exception("Hook installation failed")
+
+    def create_settings(self):
+        details = (
+            f"Хук: {'установлен' if self._hook_installed else 'не установлен'}"
+            f" · вызовов: {self._bind_count} · мишек: {self._bear_count}"
+        )
+        return [
+            SimpleNamespace(type="header", text="Диагностика"),
+            SimpleNamespace(type="text", text=self._last_event, subtext=details),
+            SimpleNamespace(type="text", text="Последний аргумент", subtext=self._last_arg),
+            SimpleNamespace(type="text", text="Последняя ошибка", subtext=self._last_error),
+        ]
 
     def on_plugin_unload(self):
         for animation in list(self._animations.values()):
@@ -51,7 +82,28 @@ class WinterBearSkinPlugin(BasePlugin):
             return False
 
     def _after_bind(self, param):
+        self._bind_count += 1
         try:
+            args = param.args
+            if args is None or len(args) == 0:
+                self._last_arg = "Аргументы метода пусты"
+                self._last_event = "Хук сработал, но аргумент подарка отсутствует"
+                return
+            gift = args[0]
+            try:
+                class_name = str(gift.getClass().getName())
+            except Exception:
+                class_name = type(gift).__name__
+            gift_id = "не прочитан"
+            try:
+                gift_id = str(int(getattr(gift, "id")))
+            except Exception:
+                try:
+                    gift_id = str(int(gift.id))
+                except Exception:
+                    pass
+            self._last_arg = f"{class_name}; id={gift_id}"[:240]
+
             cell = param.thisObject
             image = cell.imageView
             key = int(jclass("java.lang.System").identityHashCode(cell))
@@ -59,15 +111,22 @@ class WinterBearSkinPlugin(BasePlugin):
             if old is not None:
                 old.stop()
                 old.setCallback(None)
-            if param.args is None or len(param.args) == 0 or not self._is_bear(param.args[0]):
+            if not self._is_bear(gift):
+                self._last_event = "Хук срабатывает, но это не подарок «Мишка»"
                 return
+
+            self._bear_count += 1
+            self._last_event = "Мишка найден; создаём анимацию"
             animation = self._make_animation(image)
             image.setImageDrawable(animation)
             animation.setCallback(image)
             animation.start()
             image.invalidate()
             self._animations[key] = animation
-        except Exception:
+            self._last_event = "Анимация применена к карточке мишки"
+        except Exception as e:
+            self._last_error = str(e)[:240]
+            self._last_event = "Ошибка внутри обработчика хука"
             self.logger.exception("Could not apply winter bear")
 
     def _make_animation(self, image):
