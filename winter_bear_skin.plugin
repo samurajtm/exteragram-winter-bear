@@ -267,8 +267,9 @@ class WinterBearSkinPlugin(BasePlugin):
             )[:240]
             self._apply_to_cell(cell, gift, "GiftCell.Factory.bindView")
         except Exception as e:
+            self._diagnostic_stage = "Чтение резервной карточки"
             self._record_error(e)
-            self._last_event = "Ошибка при чтении UItem в bindView"
+            self._last_event = "Ошибка чтения карточки"
             self.logger.exception("Could not inspect GiftCell.Factory.bindView")
 
     def _after_bind(self, param):
@@ -287,8 +288,9 @@ class WinterBearSkinPlugin(BasePlugin):
             )[:240]
             self._apply_to_cell(param.thisObject, gift, "GiftCell.setStarsGift")
         except Exception as e:
+            self._diagnostic_stage = "Резервный обработчик"
             self._record_error(e)
-            self._last_event = "Ошибка внутри резервного обработчика"
+            self._last_event = "Ошибка резервного обработчика"
             self.logger.exception("Could not apply winter bear")
 
     def _apply_to_cell(self, cell, gift, source):
