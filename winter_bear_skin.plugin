@@ -1,0 +1,147 @@
+__id__ = "winter_bear_skin"
+__name__ = "Winter Bear Skin"
+__description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
+__author__ = "samurajtm"
+__version__ = "2.0.0"
+__icon__ = "exteraPlugins/1"
+__app_version__ = ">=12.5.1"
+__sdk_version__ = ">=1.4.4.3"
+__category__ = "media"
+
+from base_plugin import BasePlugin
+from hook_utils import find_class
+from java import jclass
+
+BEAR_GIFT_ID = 5170233102089322756
+FRAME_COUNT = 8
+FRAME_MS = 120
+
+
+class WinterBearSkinPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self._frames = None
+        self._animations = {}
+        cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
+        if cls is None:
+            self.logger.error("GiftSheet.GiftCell not found")
+            return
+        if not self.hook_all_methods(cls, "setStarsGift", after=self._after_bind):
+            self.logger.error("GiftCell.setStarsGift hook failed")
+            return
+        self.logger.info("Local Teddy Bear skin hook installed")
+
+    def on_plugin_unload(self):
+        for animation in list(self._animations.values()):
+            try:
+                animation.stop()
+                animation.setCallback(None)
+            except Exception:
+                pass
+        self._animations.clear()
+        self._frames = None
+
+    @staticmethod
+    def _is_bear(value):
+        try:
+            if int(getattr(value, "id", 0)) == BEAR_GIFT_ID:
+                return True
+            gift = getattr(value, "gift", None)
+            return gift is not None and int(getattr(gift, "id", 0)) == BEAR_GIFT_ID
+        except Exception:
+            return False
+
+    def _after_bind(self, param):
+        try:
+            cell = param.thisObject
+            image = cell.imageView
+            key = int(jclass("java.lang.System").identityHashCode(cell))
+            old = self._animations.pop(key, None)
+            if old is not None:
+                old.stop()
+                old.setCallback(None)
+            if param.args is None or len(param.args) == 0 or not self._is_bear(param.args[0]):
+                return
+            animation = self._make_animation(image)
+            image.setImageDrawable(animation)
+            animation.setCallback(image)
+            animation.start()
+            image.invalidate()
+            self._animations[key] = animation
+        except Exception:
+            self.logger.exception("Could not apply winter bear")
+
+    def _make_animation(self, image):
+        AnimationDrawable = jclass("android.graphics.drawable.AnimationDrawable")
+        BitmapDrawable = jclass("android.graphics.drawable.BitmapDrawable")
+        if self._frames is None:
+            self._frames = self._draw_frames()
+        animation = AnimationDrawable()
+        animation.setOneShot(False)
+        resources = image.getResources()
+        for bitmap in self._frames:
+            animation.addFrame(BitmapDrawable(resources, bitmap), FRAME_MS)
+        return animation
+
+    @staticmethod
+    def _paint(color, stroke=0):
+        Paint = jclass("android.graphics.Paint")
+        p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.setColor(color)
+        if stroke:
+            p.setStyle(Paint.Style.STROKE)
+            p.setStrokeWidth(float(stroke))
+            p.setStrokeCap(Paint.Cap.ROUND)
+        return p
+
+    def _draw_frames(self):
+        Bitmap = jclass("android.graphics.Bitmap")
+        Canvas = jclass("android.graphics.Canvas")
+        RectF = jclass("android.graphics.RectF")
+        Path = jclass("android.graphics.Path")
+        frames = []
+        for i in range(FRAME_COUNT):
+            bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+            c = Canvas(bmp)
+            bob = 2 if i in (1, 2, 3) else 0
+            c.save()
+            c.translate(0.0, float(bob))
+            snow = self._paint(0xBFFFFFFF)
+            for x, y in ((27, 38), (221, 51), (34, 190), (222, 187), (193, 24)):
+                c.drawCircle(float(x), float((y + i * 9) % 224 + 12), 2.5, snow)
+            c.drawOval(RectF(77, 185, 133, 235), self._paint(0xFF754323))
+            c.drawOval(RectF(123, 185, 179, 235), self._paint(0xFF754323))
+            c.drawOval(RectF(68, 105, 188, 219), self._paint(0xFFB97843))
+            c.drawOval(RectF(91, 137, 165, 201), self._paint(0xFFFFE4C2))
+            angle = -18 if i < 4 else 18
+            c.save(); c.rotate(float(angle), 76.0, 143.0)
+            c.drawRoundRect(RectF(43, 122, 91, 174), 23, 23, self._paint(0xFFB97843)); c.restore()
+            c.save(); c.rotate(float(-angle), 180.0, 143.0)
+            c.drawRoundRect(RectF(165, 122, 213, 174), 23, 23, self._paint(0xFFB97843)); c.restore()
+            for x in (91.0, 165.0):
+                c.drawCircle(x, 68.0, 25.0, self._paint(0xFF754323))
+                c.drawCircle(x, 68.0, 15.0, self._paint(0xFFFFE4C2))
+            c.drawOval(RectF(65, 35, 191, 148), self._paint(0xFFB97843))
+            c.drawOval(RectF(103, 91, 153, 126), self._paint(0xFFFFE4C2))
+            c.drawOval(RectF(119, 96, 138, 109), self._paint(0xFF60391F))
+            c.drawLine(128.0, 108.0, 128.0, 116.0, self._paint(0xFF60391F, 2))
+            if i in (3, 7):
+                c.drawLine(94.0, 83.0, 108.0, 83.0, self._paint(0xFF30231D, 3))
+                c.drawLine(148.0, 83.0, 162.0, 83.0, self._paint(0xFF30231D, 3))
+            else:
+                c.drawCircle(101.0, 82.0, 4.0, self._paint(0xFF30231D))
+                c.drawCircle(155.0, 82.0, 4.0, self._paint(0xFF30231D))
+            scarf = Path(); scarf.moveTo(77.0, 125.0); scarf.cubicTo(98.0, 143.0, 157.0, 143.0, 179.0, 125.0)
+            scarf.lineTo(174.0, 145.0); scarf.cubicTo(151.0, 161.0, 104.0, 161.0, 82.0, 145.0); scarf.close()
+            c.drawPath(scarf, self._paint(0xFFD83D43))
+            c.drawRoundRect(RectF(145, 143, 166, 181), 8, 8, self._paint(0xFFD83D43))
+            c.drawRoundRect(RectF(145, 157, 166, 164), 3, 3, self._paint(0xFFFFFAF0))
+            hat = Path(); hat.moveTo(80.0, 51.0); hat.cubicTo(92.0, 13.0, 135.0, 5.0, 166.0, 42.0)
+            hat.lineTo(174.0, 53.0); hat.cubicTo(145.0, 40.0, 109.0, 39.0, 80.0, 51.0); hat.close()
+            c.drawPath(hat, self._paint(0xFFD83D43))
+            c.drawRoundRect(RectF(77, 45, 179, 58), 6, 6, self._paint(0xFFFFFAF0))
+            c.drawCircle(167.0, 31.0, 11.0, self._paint(0xFFFFFAF0))
+            c.drawCircle(128.0, 174.0, 4.0, self._paint(0xFFFFD36B))
+            c.drawCircle(128.0, 190.0, 4.0, self._paint(0xFFFFD36B))
+            c.restore()
+            frames.append(bmp)
+        return frames
