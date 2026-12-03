@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Нативный зимний образ Telegram-мишки: ледяной мех, объёмная карамельная трость, красный шарф и снежинки."
+__description__ = "Нативный зимний образ Telegram-мишки: ледяной мех, шапка Санты с меховой опушкой и помпоном, красный шарф и снежинки."
 __author__ = "samurajtm"
-__version__ = "2.8.0"
+__version__ = "2.9.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -24,7 +24,7 @@ import urllib.request
 BEAR_GIFT_ID = 5170233102089322756
 DISPLAY_PRICE_STARS = 50
 SKIN_ASSET_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
-SKIN_FILE_NAME = "winter_bear_skin_2_8.tgs"
+SKIN_FILE_NAME = "winter_bear_skin_2_9.tgs"
 
 
 class _AfterHook(MethodHook):
@@ -184,7 +184,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = "Загрузка зимней TGS-композиции"
             request = urllib.request.Request(
                 SKIN_ASSET_URL,
-                headers={"User-Agent": "ExteraGram-Winter-Bear/2.8.0"},
+                headers={"User-Agent": "ExteraGram-Winter-Bear/2.9.0"},
             )
             with urllib.request.urlopen(request, timeout=30) as response:
                 encoded = response.read(900000)
@@ -202,13 +202,13 @@ class WinterBearSkinPlugin(BasePlugin):
             names = {x.get("nm") for x in composition.get("layers", [])}
             required = {
                 "Winter Scarf",
-                "Winter Candy Cane",
+                "Winter Santa Cap",
                 "Winter Rosy Cheeks",
             }
             if not required.issubset(names):
                 raise ValueError("В TGS отсутствуют обязательные зимние слои")
-            if "Winter Santa Hat" in names or "Winter Gift In Paws" in names:
-                raise ValueError("Загружен устаревший вариант зимнего скина")
+            if "Winter Candy Cane" in names or "Winter Santa Hat" in names:
+                raise ValueError("Загружен старый вариант аксессуара вместо новой шапки")
 
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(temp_path, "wb") as target:
@@ -278,7 +278,7 @@ class WinterBearSkinPlugin(BasePlugin):
             )
 
         self._diagnostic_stage = "Подготовка зимней TGS-анимации"
-        self._last_event = "Подарок-мишку обнаружен · готовлю замену модели"
+        self._last_event = "Мишка обнаружен · готовлю шапку, закреплённую на голове"
         path = self._ensure_asset(view.getContext())
         if path:
             self._apply_pending()
@@ -409,7 +409,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = "Зимняя модель активна"
             self._last_event = (
                 f"Модель применена: {state['kind']} · 60 FPS · "
-                "трость/щёки за головой, шарф за корпусом"
+                "шапка и щёки за головой, шарф за корпусом"
             )
             try:
                 view.invalidate()
