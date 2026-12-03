@@ -1,6 +1,6 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Зимний скин Telegram-мишки с золотым бубенчиком и красным бантом на шарфе, привязанным к корпусу, с розовыми щёчками и снегопадом."
+__description__ = "Переключаемые скины Telegram-мишки: новогодний костюм поверх исходной анимации, сохранённый зимний вариант и оригинал."
 __author__ = "samurajtm"
 __version__ = "2.15.0"
 __icon__ = "exteraPlugins/1"
@@ -550,7 +550,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 old["view"] = view
                 old["receiver"] = receiver
                 old["parent"] = parent
-                old["image_view"] = image_view
+                old["image_view"] = image_view\n                old["kind"] = kind
                 self._states[key] = old
                 state = old
             else:
