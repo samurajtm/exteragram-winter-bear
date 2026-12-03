@@ -107,10 +107,12 @@ class WinterBearSkinPlugin(BasePlugin):
                 self._diagnostic_stage = "Хук установлен"
                 self.logger.info(self._last_event)
             else:
-                self._last_event = "Не удалось установить ни один хук каталога"
+                self._diagnostic_stage = "Хук не установлен"
+                self._last_event = "Хук не найден"
                 self.logger.error(self._last_event)
         except Exception as e:
-            self._last_event = "Ошибка при установке хука"
+            self._diagnostic_stage = "Установка хука"
+            self._last_event = "Ошибка установки хука"
             self._record_error(e)
             self.logger.exception("Hook installation failed")
 
