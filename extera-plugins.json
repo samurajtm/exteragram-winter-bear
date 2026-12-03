@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Зимний скин поверх оригинальной модели подарка «Мишка»: бело-голубой мех, шарф, карамельная трость и анимированные снежинки. Родная анимация сохраняется.",
+      "description": "Нативный зимний скин исходной TGS-анимации Telegram: мех, шапка, шарф и подарок двигаются вместе с мишкой.",
       "author": "samurajtm",
-      "version": "2.5.0",
+      "version": "2.6.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "7371fe293792f16ed59eab3470dcb16b4b3035813dce71d0a52fac765dbab2ee",
-      "size": 28592,
-      "updated_at": "2026-12-03T20:00:00Z"
+      "sha256": "aab7aa2ee4f1904f5d9801e139ab9e315c39f03faa739d778927eeebcb88e328",
+      "size": 17497,
+      "updated_at": "2026-12-04T00:00:00Z"
     }
   ]
 }
