@@ -296,13 +296,22 @@ class WinterBearSkinPlugin(BasePlugin):
             self._bear_catalog += 1
             self._register_target(cell, receiver, "gift-cell", gift, image_view, skip_if_applied=True)
 
-            # Это только локальная надпись интерфейса. gift.stars не изменяется,
-            # серверная цена и реальное списание Telegram остаются прежними.
-            try:
-                self._set_catalog_price(cell)
-            except Exception as e:
-                self._diagnostic_stage = "Визуальная цена в каталоге"
-                self._record_error(e)
+            # Подменяем только обычную каталожную цену, не resale/crafting/mine.
+            args = param.args or []
+            show_catalog_price = (
+                len(args) >= 6
+                and not bool(args[1])
+                and not bool(args[4])
+                and not bool(args[5])
+            )
+            if show_catalog_price:
+                try:
+                    self._set_catalog_price(cell)
+                except Exception as e:
+                    self._diagnostic_stage = "Визуальная цена в каталоге"
+                    self._record_error(e)
+            else:
+                self._price_cells.pop(self._identity(cell), None)
         except Exception as e:
             self._diagnostic_stage = "Обработка GiftCell.setStarsGift"
             self._record_error(e)
