@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
 __author__ = "samurajtm"
-__version__ = "2.4.5"
+__version__ = "2.4.6"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -45,8 +45,10 @@ class WinterBearSkinPlugin(BasePlugin):
         self._diagnostic_stage = "Запуск плагина"
         self._last_event = "Плагин загружен; поиск хука"
         self._last_arg = "—"
+        # Reset diagnostics on every plugin load: never show an old
+        # ColorSpace exception as if it came from the current version.
         self._last_error = "—"
-        self._last_traceback = "Полный стек пока не записан"
+        self._last_traceback = "Ошибка в текущем запуске ещё не зарегистрирована"
 
         # На экране покупки подарков 13.2.2 GiftSheet использует
         # UniversalAdapter. Его onBindViewHolder получает фактическую
@@ -155,7 +157,7 @@ class WinterBearSkinPlugin(BasePlugin):
     
     def _copy_diagnostics(self, view=None):
         report = (
-            "Winter Bear Skin 2.4.4\n"
+            f"Winter Bear Skin {__version__}\n"
             f"Этап: {self._diagnostic_stage}\n"
             f"Событие: {self._last_event}\n"
             f"Хук: {self._hook_installed}; adapter={self._adapter_hook_count}; factory={self._factory_hook_count}; cell={self._cell_hook_count}\n"
@@ -317,6 +319,9 @@ class WinterBearSkinPlugin(BasePlugin):
         self._bear_count += 1
         self._diagnostic_stage = "Создание анимации"
         self._last_event = "Мишка найден; создаю анимацию"
+        # Clear any previous exception before this fresh bear attempt.
+        self._last_error = "—"
+        self._last_traceback = "Ошибка в текущей попытке не зарегистрирована"
         animation = self._make_animation(image)
         image.setImageDrawable(animation)
         animation.setCallback(image)
