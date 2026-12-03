@@ -261,7 +261,17 @@ class WinterBearSkinPlugin(BasePlugin):
                 and old.get("applied")
                 and old.get("receiver_id") == self._identity(receiver)
             ):
-                return
+                try:
+                    current_animation = receiver.getLottieAnimation()
+                    old_animation = old.get("drawable")
+                    if (
+                        current_animation is not None
+                        and old_animation is not None
+                        and self._identity(current_animation) == self._identity(old_animation)
+                    ):
+                        return
+                except Exception:
+                    pass
 
             self._states[key] = self._receiver_state(
                 view, receiver, kind, parent, image_view
