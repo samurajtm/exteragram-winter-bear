@@ -38,6 +38,8 @@ class _AfterHook(MethodHook):
 class WinterBearSkinPlugin(BasePlugin):
     def on_plugin_load(self):
         self._states = {}
+        self._price_cells = {}
+        self._send_buttons = {}
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
         self._download_in_progress = False
@@ -283,8 +285,10 @@ class WinterBearSkinPlugin(BasePlugin):
                 except Exception:
                     pass
             if gift_id != BEAR_GIFT_ID:
+                key = self._identity(cell)
                 with self._lock:
-                    self._states.pop(self._identity(cell), None)
+                    self._states.pop(key, None)
+                self._price_cells.pop(key, None)
                 return
 
             image_view = cell.imageView
@@ -400,6 +404,9 @@ class WinterBearSkinPlugin(BasePlugin):
         price_view = self._read_field(cell, "priceView")
         if price_view is None:
             raise RuntimeError("GiftCell.priceView не найден")
+        key = self._identity(cell)
+        if key not in self._price_cells:
+            self._price_cells[key] = (price_view, price_view.getText())
         StarsIntroActivity = jclass("org.telegram.ui.Stars.StarsIntroActivity")
         displayed = StarsIntroActivity.replaceStarsWithPlain(
             "XTR " + str(DISPLAY_PRICE_STARS), 0.71
@@ -418,6 +425,12 @@ class WinterBearSkinPlugin(BasePlugin):
             button = self._read_field(sheet, "button")
             if button is None:
                 raise RuntimeError("SendGiftSheet.button не найден")
+            sheet_key = self._identity(sheet)
+            if sheet_key not in self._send_buttons:
+                self._send_buttons[sheet_key] = (
+                    button,
+                    button.getContentDescription(),
+                )
 
             self_flag = bool(self._read_field(sheet, "self", False))
             locale = jclass("org.telegram.messenger.LocaleController")
@@ -532,4 +545,19 @@ class WinterBearSkinPlugin(BasePlugin):
             self._states.clear()
         for state in states:
             self._restore_state(state)
+
+        for price_view, original_text in list(self._price_cells.values()):
+            try:
+                price_view.setText(original_text)
+            except Exception:
+                pass
+        self._price_cells.clear()
+
+        for button, original_text in list(self._send_buttons.values()):
+            try:
+                if original_text is not None:
+                    button.setText(original_text, False)
+            except Exception:
+                pass
+        self._send_buttons.clear()
         self._skin_path = None
