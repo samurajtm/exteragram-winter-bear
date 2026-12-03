@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
 __author__ = "samurajtm"
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -24,34 +24,76 @@ class WinterBearSkinPlugin(BasePlugin):
         self._animations = {}
         self._hook_installed = False
         self._hook_count = 0
+        self._factory_hook_count = 0
+        self._cell_hook_count = 0
         self._bind_count = 0
         self._bear_count = 0
-        self._last_event = "Плагин загружен, проверяем класс GiftCell"
+        self._last_event = "Плагин загружен, ищем GiftCell.Factory"
         self._last_arg = "—"
         self._last_error = "—"
+
+        # Основной хук ставится на Factory.bindView: это точка, где UItem
+        # уже содержит подарок, а GiftCell уже создана и готова к отрисовке.
         try:
-            cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
-            if cls is None:
-                self._last_event = "Класс GiftCell не найден"
-                self.logger.error("GiftSheet.GiftCell not found")
-                return
-            hooks = self.hook_all_methods(cls, "setStarsGift", after=self._after_bind)
-            if not hooks:
-                self._last_event = "Не удалось установить хук setStarsGift"
-                self.logger.error("GiftCell.setStarsGift hook failed")
-                return
-            self._hook_installed = True
-            self._hook_count = len(hooks)
-            self._last_event = f"Хук установлен; вариантов метода: {self._hook_count}"
-            self.logger.info(self._last_event)
+            factory_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell$Factory")
+            if factory_cls is not None:
+                factory_hooks = self.hook_all_methods(
+                    factory_cls, "bindView", after=self._after_factory_bind
+                )
+                if factory_hooks:
+                    self._factory_hook_count = len(factory_hooks)
+                    self._hook_installed = True
+                    self._last_event = (
+                        f"GiftCell.Factory.bindView установлен; вариантов: "
+                        f"{self._factory_hook_count}"
+                    )
+                else:
+                    self._last_error = "Factory найден, но хук bindView не установился"
+            else:
+                self._last_error = "Класс GiftCell.Factory не найден"
+
+            # Резервный хук нужен только если Factory.bindView недоступен
+            # в конкретной сборке. Одновременно оба хука не ставим,
+            # чтобы не запускать анимацию дважды на одну карточку.
+            if not self._hook_installed:
+                cell_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
+                if cell_cls is not None:
+                    cell_hooks = self.hook_all_methods(
+                        cell_cls, "setStarsGift", after=self._after_bind
+                    )
+                    if cell_hooks:
+                        self._cell_hook_count = len(cell_hooks)
+                        self._hook_installed = True
+                        self._last_event = (
+                            f"Резервный GiftCell.setStarsGift установлен; "
+                            f"вариантов: {self._cell_hook_count}"
+                        )
+                    else:
+                        self._last_event = "Не удалось установить Factory.bindView и резервный setStarsGift"
+                else:
+                    self._last_event = "Не найдены ни GiftCell.Factory, ни GiftCell"
+
+            self._hook_count = self._factory_hook_count + self._cell_hook_count
+            if self._hook_installed:
+                self.logger.info(self._last_event)
+            else:
+                self.logger.error(self._last_event)
         except Exception as e:
             self._last_event = "Ошибка при установке хука"
             self._last_error = str(e)[:240]
             self.logger.exception("Hook installation failed")
 
     def create_settings(self):
+        source = (
+            "GiftCell.Factory.bindView"
+            if self._factory_hook_count
+            else "GiftCell.setStarsGift (резерв)"
+            if self._cell_hook_count
+            else "не определён"
+        )
         details = (
             f"Хук: {'установлен' if self._hook_installed else 'не установлен'}"
+            f" · источник: {source}"
             f" · вызовов: {self._bind_count} · мишек: {self._bear_count}"
         )
         return [
@@ -72,62 +114,108 @@ class WinterBearSkinPlugin(BasePlugin):
         self._frames = None
 
     @staticmethod
-    def _is_bear(value):
+    def _gift_id(value):
+        if value is None:
+            return None
+        for candidate in (value, getattr(value, "gift", None)):
+            if candidate is None:
+                continue
+            try:
+                return int(getattr(candidate, "id"))
+            except Exception:
+                try:
+                    return int(candidate.id)
+                except Exception:
+                    pass
+        return None
+
+    @classmethod
+    def _is_bear(cls, value):
+        return cls._gift_id(value) == BEAR_GIFT_ID
+
+    @staticmethod
+    def _java_name(value):
         try:
-            if int(getattr(value, "id", 0)) == BEAR_GIFT_ID:
-                return True
-            gift = getattr(value, "gift", None)
-            return gift is not None and int(getattr(gift, "id", 0)) == BEAR_GIFT_ID
+            return str(value.getClass().getName())
         except Exception:
-            return False
+            try:
+                return str(type(value).__name__)
+            except Exception:
+                return "неизвестный тип"
+
+    def _after_factory_bind(self, param):
+        self._bind_count += 1
+        try:
+            args = param.args
+            if args is None or len(args) < 2:
+                self._last_arg = f"Factory.bindView: аргументов {0 if args is None else len(args)}"
+                self._last_event = "bindView вызван, но не передал View и UItem"
+                return
+
+            # bindView(View view, UItem item, boolean divider,
+            #          UniversalAdapter adapter, UniversalRecyclerView listView)
+            cell = args[0]
+            item = args[1]
+            gift = getattr(item, "object", None)
+            gift_id = self._gift_id(gift)
+            self._last_arg = (
+                f"Factory.bindView; item={self._java_name(item)}; "
+                f"gift={self._java_name(gift)}; id={gift_id if gift_id is not None else 'не прочитан'}"
+            )[:240]
+            self._apply_to_cell(cell, gift, "GiftCell.Factory.bindView")
+        except Exception as e:
+            self._last_error = str(e)[:240]
+            self._last_event = "Ошибка при чтении UItem в bindView"
+            self.logger.exception("Could not inspect GiftCell.Factory.bindView")
 
     def _after_bind(self, param):
+        # Резервная сигнатура: GiftCell.setStarsGift(StarGift, ...)
         self._bind_count += 1
         try:
             args = param.args
             if args is None or len(args) == 0:
-                self._last_arg = "Аргументы метода пусты"
-                self._last_event = "Хук сработал, но аргумент подарка отсутствует"
+                self._last_arg = "setStarsGift: аргументы метода пусты"
+                self._last_event = "setStarsGift вызван без подарка"
                 return
             gift = args[0]
-            try:
-                class_name = str(gift.getClass().getName())
-            except Exception:
-                class_name = type(gift).__name__
-            gift_id = "не прочитан"
-            try:
-                gift_id = str(int(getattr(gift, "id")))
-            except Exception:
-                try:
-                    gift_id = str(int(gift.id))
-                except Exception:
-                    pass
-            self._last_arg = f"{class_name}; id={gift_id}"[:240]
-
-            cell = param.thisObject
-            image = cell.imageView
-            key = int(jclass("java.lang.System").identityHashCode(cell))
-            old = self._animations.pop(key, None)
-            if old is not None:
-                old.stop()
-                old.setCallback(None)
-            if not self._is_bear(gift):
-                self._last_event = "Хук срабатывает, но это не подарок «Мишка»"
-                return
-
-            self._bear_count += 1
-            self._last_event = "Мишка найден; создаём анимацию"
-            animation = self._make_animation(image)
-            image.setImageDrawable(animation)
-            animation.setCallback(image)
-            animation.start()
-            image.invalidate()
-            self._animations[key] = animation
-            self._last_event = "Анимация применена к карточке мишки"
+            self._last_arg = (
+                f"setStarsGift; gift={self._java_name(gift)}; "
+                f"id={self._gift_id(gift) if self._gift_id(gift) is not None else 'не прочитан'}"
+            )[:240]
+            self._apply_to_cell(param.thisObject, gift, "GiftCell.setStarsGift")
         except Exception as e:
             self._last_error = str(e)[:240]
-            self._last_event = "Ошибка внутри обработчика хука"
+            self._last_event = "Ошибка внутри резервного обработчика"
             self.logger.exception("Could not apply winter bear")
+
+    def _apply_to_cell(self, cell, gift, source):
+        key = int(jclass("java.lang.System").identityHashCode(cell))
+        old = self._animations.pop(key, None)
+        if old is not None:
+            try:
+                old.stop()
+                old.setCallback(None)
+            except Exception:
+                pass
+
+        gift_id = self._gift_id(gift)
+        if gift_id != BEAR_GIFT_ID:
+            self._last_event = (
+                f"{source}: карточка обработана, это не мишка "
+                f"(id={gift_id if gift_id is not None else 'не прочитан'})"
+            )
+            return
+
+        image = cell.imageView
+        self._bear_count += 1
+        self._last_event = "Мишка найден; создаём анимацию"
+        animation = self._make_animation(image)
+        image.setImageDrawable(animation)
+        animation.setCallback(image)
+        animation.start()
+        image.invalidate()
+        self._animations[key] = animation
+        self._last_event = f"Анимация применена к мишке через {source}"
 
     def _make_animation(self, image):
         AnimationDrawable = jclass("android.graphics.drawable.AnimationDrawable")
