@@ -167,6 +167,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Вызовы адаптера: {self._adapter_bind_count}; карточки: {self._bind_count}; мишки: {self._bear_count}\n"
             f"Аргумент: {self._last_arg}\n"
             f"Ошибка: {self._last_error}\n"
+            f"Этап ошибки: {self._last_error_stage}\n"
             f"Стек: {self._last_traceback}"
         )
         try:
