@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Зимний скин Telegram-мишки с золотым бубенчиком и красным бантом на шарфе, привязанным к корпусу, с розовыми щёчками и снегопадом."
 __author__ = "samurajtm"
-__version__ = "2.14.0"
+__version__ = "2.15.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -11,9 +11,11 @@ __category__ = "media"
 from base_plugin import BasePlugin, MethodHook
 from hook_utils import find_class
 from java import jclass
-from ui.settings import Header, Text
+from ui.settings import Header, Selector, Text
 from android_utils import copy_to_clipboard, run_on_ui_thread
 import base64
+import copy
+import math
 import gzip
 import json
 import os
@@ -24,7 +26,16 @@ import urllib.request
 BEAR_GIFT_ID = 5170233102089322756
 DISPLAY_PRICE_STARS = 50
 SKIN_ASSET_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
-SKIN_FILE_NAME = "winter_bear_skin_2_14.tgs"
+SKIN_FILES = {
+    "new_year": "winter_bear_new_year_outfit_2_15.tgs",
+    "winter": "winter_bear_skin_2_14.tgs",
+}
+SKIN_CHOICES = (
+    "Новогодний костюм",
+    "Зимний мишка с бубенчиком",
+    "Обычный мишка",
+)
+SKIN_KEYS = ("new_year", "winter", "original")
 
 
 class _AfterHook(MethodHook):
@@ -44,7 +55,14 @@ class WinterBearSkinPlugin(BasePlugin):
         self._download_lock = threading.Lock()
         self._download_in_progress = False
         self._download_failed = False
-        self._skin_path = None
+        self._skin_paths = {}
+        self._cache_root = None
+        try:
+            self._selected_skin = int(self.get_setting("selected_skin", 0) or 0)
+        except Exception:
+            self._selected_skin = 0
+        if self._selected_skin not in (0, 1, 2):
+            self._selected_skin = 0
 
         self._gift_cell_hooks = 0
         self._chat_action_hooks = 0
