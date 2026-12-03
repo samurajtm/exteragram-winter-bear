@@ -851,7 +851,7 @@ class WinterBearSkinPlugin(BasePlugin):
             Selector(
                 key="selected_skin",
                 text="Выбрать мишку",
-                default=0,
+                default=self._selected_skin,
                 items=list(SKIN_CHOICES),
                 icon="msg_list",
                 on_change=self._on_skin_change,
