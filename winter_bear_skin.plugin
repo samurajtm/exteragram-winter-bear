@@ -311,6 +311,7 @@ class WinterBearSkinPlugin(BasePlugin):
             show_catalog_price = (
                 len(args) >= 6
                 and not bool(args[1])
+                and not bool(args[3])
                 and not bool(args[4])
                 and not bool(args[5])
             )
