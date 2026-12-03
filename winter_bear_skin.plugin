@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Нативный зимний скин исходной TGS-анимации Telegram: мех, шапка, шарф и подарок двигаются вместе с мишкой."
+__description__ = "Зимний образ Telegram-мишки: бело-голубой мех, красный шарф, карамельная трость и движущиеся снежинки."
 __author__ = "samurajtm"
-__version__ = "2.6.0"
+__version__ = "2.7.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -23,7 +23,7 @@ import urllib.request
 
 BEAR_GIFT_ID = 5170233102089322756
 SKIN_ASSET_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
-SKIN_FILE_NAME = "winter_bear_skin_2_6.tgs"
+SKIN_FILE_NAME = "winter_bear_skin_2_7.tgs"
 
 
 class _AfterHook(MethodHook):
@@ -184,7 +184,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = "Загрузка исходной зимней TGS-композиции"
             request = urllib.request.Request(
                 SKIN_ASSET_URL,
-                headers={"User-Agent": "ExteraGram-Winter-Bear/2.6.0"},
+                headers={"User-Agent": "ExteraGram-Winter-Bear/2.7.0"},
             )
             with urllib.request.urlopen(request, timeout=30) as response:
                 encoded = response.read(900000)
@@ -200,8 +200,11 @@ class WinterBearSkinPlugin(BasePlugin):
                 or composition.get("op") != 180
             ):
                 raise ValueError("Неожиданные параметры TGS-композиции")
-            if not any(x.get("nm") == "Winter Scarf" for x in composition.get("layers", [])):
-                raise ValueError("В TGS отсутствуют ожидаемые зимние слои")
+            names = {x.get("nm") for x in composition.get("layers", [])}
+            if not {"Winter Scarf", "Winter Candy Cane", "Winter Rosy Cheeks"}.issubset(names):
+                raise ValueError("В TGS отсутствуют обязательные зимние слои")
+            if "Winter Santa Hat" in names or "Winter Gift In Paws" in names:
+                raise ValueError("Загружен устаревший вариант зимнего скина")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(temp_path, "wb") as target:
                 target.write(raw)
@@ -295,7 +298,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._states[key] = state
         self._bear_count += 1
         self._diagnostic_stage = "Подготовка оригинальной TGS-анимации"
-        self._last_event = "Мишка найдена · аксессуары привязаны к костям головы и туловища"
+        self._last_event = "Мишка найдена · трость и щёки следуют за головой, шарф — за корпусом"
         path = self._ensure_asset(image.getContext(), cell)
         if path:
             self._apply_skin(cell, state)
@@ -353,7 +356,7 @@ class WinterBearSkinPlugin(BasePlugin):
             state["skin_drawable"] = drawable
             self._applied_count += 1
             self._diagnostic_stage = "Зимняя анимация активна"
-            self._last_event = "TGS заменён нативной зимней композицией · исходный тайминг и движения сохранены"
+            self._last_event = "Зимняя композиция активна · сохранены 60 FPS и движения исходного скелета"
             try:
                 cell.invalidateCustom()
                 cell.invalidate()
