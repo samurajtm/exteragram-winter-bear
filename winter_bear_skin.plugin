@@ -48,6 +48,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
         self._download_in_progress = False
+        self._download_failed = False
         self._skin_path = None
         self._adapter_hook_count = 0
         self._factory_hook_count = 0
@@ -150,6 +151,8 @@ class WinterBearSkinPlugin(BasePlugin):
             return path
 
         with self._download_lock:
+            if self._download_failed:
+                return None
             if self._download_in_progress:
                 if cell is not None:
                     key = self._identity(cell)
@@ -204,6 +207,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 target.write(raw)
             os.replace(temp_path, path)
             self._download_count += 1
+            self._download_failed = False
             self._last_error = "—"
             self._diagnostic_stage = "Зимняя TGS-композиция загружена"
             self._last_event = f"Ресурс готов · {len(raw)} байт · 60 FPS · 180 кадров"
@@ -216,6 +220,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 except Exception:
                     pass
         except Exception as e:
+            self._download_failed = True
             self._diagnostic_stage = "Загрузка зимней TGS-композиции"
             self._record_error(e)
             self._last_event = "Не удалось загрузить зимнюю TGS-композицию"
@@ -280,6 +285,10 @@ class WinterBearSkinPlugin(BasePlugin):
             "receiver": receiver,
             "receiver_id": self._identity(receiver),
             "gift": gift,
+            "original_image_location": receiver.getImageLocation(),
+            "original_image_filter": receiver.getImageFilter(),
+            "original_thumb_location": receiver.getThumbLocation(),
+            "original_thumb_filter": receiver.getThumbFilter(),
             "applied": False,
         }
         with self._lock:
@@ -397,8 +406,30 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
 
     def on_plugin_unload(self):
-        # GiftCell перезапрашивает исходный документ при следующей привязке.
-        # Останавливаем ссылки на Views/Drawable; сам TGS в cache безопасен.
+        # Восстанавливаем исходный TGS, если экран подарков всё ещё открыт.
         with self._lock:
+            states = list(self._states.values())
             self._states.clear()
+        for state in states:
+            try:
+                if not state.get("applied"):
+                    continue
+                image = state.get("image")
+                receiver = state.get("receiver")
+                if image is None or receiver is None:
+                    continue
+                if self._identity(image.getImageReceiver()) != state.get("receiver_id"):
+                    continue
+                location = state.get("original_image_location")
+                if location is not None:
+                    image.setImage(
+                        location,
+                        state.get("original_image_filter"),
+                        state.get("original_thumb_location"),
+                        state.get("original_thumb_filter"),
+                        None,
+                        state.get("gift"),
+                    )
+            except Exception:
+                pass
         self._skin_path = None
