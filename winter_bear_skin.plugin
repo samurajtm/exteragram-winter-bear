@@ -324,7 +324,7 @@ class WinterBearSkinPlugin(BasePlugin):
         # Its offset covers the old pendant and stays within the 512x512 canvas.
         transform=bell.setdefault("ks",{})
         transform["a"]={"a":0,"k":[0,0,0]}
-        transform["p"]={"a":0,"k":[28,205,0]}
+        transform["p"]={"a":0,"k":[32,90,0]}
         transform["s"]={"a":0,"k":[85,85,100]}
         transform["r"]={"a":0,"k":0}
         if len(groups)<6:
