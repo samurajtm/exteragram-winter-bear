@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Зимний образ Telegram-мишки: бело-голубой мех, красный шарф, карамельная трость и движущиеся снежинки."
+__description__ = "Нативный зимний образ Telegram-мишки: ледяной мех, объёмная карамельная трость, красный шарф и снежинки."
 __author__ = "samurajtm"
-__version__ = "2.7.0"
+__version__ = "2.8.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -12,7 +12,7 @@ from base_plugin import BasePlugin, MethodHook
 from hook_utils import find_class
 from java import jclass
 from ui.settings import Header, Text
-from android_utils import copy_to_clipboard
+from android_utils import copy_to_clipboard, run_on_ui_thread
 import base64
 import gzip
 import json
@@ -22,8 +22,9 @@ import traceback
 import urllib.request
 
 BEAR_GIFT_ID = 5170233102089322756
+DISPLAY_PRICE_STARS = 50
 SKIN_ASSET_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
-SKIN_FILE_NAME = "winter_bear_skin_2_7.tgs"
+SKIN_FILE_NAME = "winter_bear_skin_2_8.tgs"
 
 
 class _AfterHook(MethodHook):
@@ -31,14 +32,6 @@ class _AfterHook(MethodHook):
         self.callback = callback
 
     def after_hooked_method(self, param):
-        self.callback(param)
-
-
-class _BeforeHook(MethodHook):
-    def __init__(self, callback):
-        self.callback = callback
-
-    def before_hooked_method(self, param):
         self.callback(param)
 
 
@@ -50,70 +43,68 @@ class WinterBearSkinPlugin(BasePlugin):
         self._download_in_progress = False
         self._download_failed = False
         self._skin_path = None
-        self._adapter_hook_count = 0
-        self._factory_hook_count = 0
-        self._custom_draw_hook_count = 0
-        self._adapter_bind_count = 0
-        self._bind_count = 0
-        self._bear_count = 0
-        self._applied_count = 0
+
+        self._gift_cell_hooks = 0
+        self._chat_action_hooks = 0
+        self._send_sheet_hooks = 0
+        self._gift_cell_calls = 0
+        self._chat_action_calls = 0
+        self._send_button_calls = 0
+        self._bear_catalog = 0
+        self._bear_messages = 0
+        self._applied = 0
+        self._price_updates = 0
         self._download_count = 0
-        self._diagnostic_stage = "Запуск плагина"
-        self._last_event = "Ищу точки привязки подарка"
+
+        self._diagnostic_stage = "Установка точек перехвата"
+        self._last_event = "Ищу каталог, сообщения и окно отправки"
         self._last_error = "—"
-        self._last_traceback = "Ошибок в текущем запуске пока нет"
         self._last_error_stage = "—"
-        self._hook_installed = False
+        self._last_traceback = "Ошибок в текущем запуске пока нет"
 
-        # В GiftSheet подарки рисуются через GiftCell.customDraw(), который
-        # сам вызывает imageView.getImageReceiver().draw(canvas). Поэтому
-        # применяем подготовленный RLottieDrawable ДО отрисовки карточки.
+        self._install_hook(
+            "org.telegram.ui.Gifts.GiftSheet$GiftCell",
+            "setStarsGift",
+            self._after_gift_cell,
+            "_gift_cell_hooks",
+        )
+        self._install_hook(
+            "org.telegram.ui.Cells.ChatActionCell",
+            "setMessageObject",
+            self._after_chat_action,
+            "_chat_action_hooks",
+        )
+        self._install_hook(
+            "org.telegram.ui.Gifts.SendGiftSheet",
+            "setButtonText",
+            self._after_send_button,
+            "_send_sheet_hooks",
+        )
+
+        self._diagnostic_stage = "Хуки установлены"
+        self._last_event = (
+            f"GiftCell={self._gift_cell_hooks}; "
+            f"ChatActionCell={self._chat_action_hooks}; "
+            f"SendGiftSheet={self._send_sheet_hooks}"
+        )
+        if not (self._gift_cell_hooks and self._chat_action_hooks and self._send_sheet_hooks):
+            self._last_error = "Не все точки перехвата найдены"
+            self._last_error_stage = self._diagnostic_stage
+
+    def _install_hook(self, class_name, method_name, callback, counter_name):
         try:
-            gift_cell_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
-            if gift_cell_cls is not None:
-                hooks = self.hook_all_methods(
-                    gift_cell_cls, "customDraw", _BeforeHook(self._before_custom_draw)
-                )
-                self._custom_draw_hook_count = len(hooks or [])
-            else:
-                self._last_error = "GiftSheet.GiftCell не найден"
+            cls = find_class(class_name)
+            if cls is None:
+                return
+            hooks = self.hook_all_methods(cls, method_name, _AfterHook(callback))
+            setattr(self, counter_name, len(hooks or []))
         except Exception as e:
-            self._diagnostic_stage = "Установка customDraw-хука"
+            self._diagnostic_stage = f"Установка {method_name}"
             self._record_error(e)
-            self.logger.exception("GiftCell.customDraw hook installation failed")
-
-        try:
-            adapter_cls = find_class("org.telegram.ui.Components.UniversalAdapter")
-            if adapter_cls is not None:
-                hooks = self.hook_all_methods(
-                    adapter_cls, "onBindViewHolder", _AfterHook(self._after_universal_bind)
-                )
-                self._adapter_hook_count = len(hooks or [])
-                self._hook_installed = self._adapter_hook_count > 0
-
-            if not self._hook_installed:
-                factory_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell$Factory")
-                if factory_cls is not None:
-                    hooks = self.hook_all_methods(
-                        factory_cls, "bindView", _AfterHook(self._after_factory_bind)
-                    )
-                    self._factory_hook_count = len(hooks or [])
-                    self._hook_installed = self._factory_hook_count > 0
-
-            self._diagnostic_stage = "Хуки установлены" if self._hook_installed else "Хук не установлен"
-            self._last_event = (
-                f"UniversalAdapter={self._adapter_hook_count}; "
-                f"Factory={self._factory_hook_count}; customDraw={self._custom_draw_hook_count}"
-            )
-            if not self._hook_installed:
-                self.logger.error("Could not install gift binding hook")
-        except Exception as e:
-            self._diagnostic_stage = "Установка хука карточек"
-            self._record_error(e)
-            self.logger.exception("Gift binding hook installation failed")
+            self.logger.exception(f"Winter Bear: hook installation failed: {class_name}.{method_name}")
 
     def _record_error(self, error):
-        self._last_error = f"{type(error).__name__}: {str(error).replace(chr(10), ' ')}"[:140]
+        self._last_error = f"{type(error).__name__}: {str(error).replace(chr(10), ' ')}"[:160]
         self._last_error_stage = self._diagnostic_stage
         try:
             trace = traceback.format_exc()
@@ -122,21 +113,41 @@ class WinterBearSkinPlugin(BasePlugin):
             self._last_traceback = repr(error)
 
     @staticmethod
-    def _gift_id(value):
-        if value is None:
-            return None
-        for candidate in (value, getattr(value, "gift", None)):
+    def _identity(value):
+        return int(jclass("java.lang.System").identityHashCode(value))
+
+    @staticmethod
+    def _read_field(obj, name, default=None):
+        if obj is None:
+            return default
+        try:
+            return getattr(obj, name)
+        except Exception:
+            pass
+        try:
+            cls = obj.getClass()
+            while cls is not None:
+                try:
+                    field = cls.getDeclaredField(name)
+                    field.setAccessible(True)
+                    return field.get(obj)
+                except Exception:
+                    cls = cls.getSuperclass()
+        except Exception:
+            pass
+        return default
+
+    @classmethod
+    def _gift_id(cls, value):
+        candidate = value
+        for _ in range(3):
             if candidate is None:
-                continue
+                return None
             try:
                 return int(candidate.id)
             except Exception:
-                pass
+                candidate = cls._read_field(candidate, "gift")
         return None
-
-    @staticmethod
-    def _identity(value):
-        return int(jclass("java.lang.System").identityHashCode(value))
 
     def _cache_path(self, context):
         if self._skin_path:
@@ -145,7 +156,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._skin_path = os.path.join(root, SKIN_FILE_NAME)
         return self._skin_path
 
-    def _ensure_asset(self, context, cell=None):
+    def _ensure_asset(self, context):
         path = self._cache_path(context)
         if os.path.isfile(path) and os.path.getsize(path) > 1024:
             return path
@@ -154,21 +165,8 @@ class WinterBearSkinPlugin(BasePlugin):
             if self._download_failed:
                 return None
             if self._download_in_progress:
-                if cell is not None:
-                    key = self._identity(cell)
-                    with self._lock:
-                        state = self._states.get(key)
-                        if state is not None:
-                            state["cell"] = cell
                 return None
             self._download_in_progress = True
-
-        if cell is not None:
-            key = self._identity(cell)
-            with self._lock:
-                state = self._states.get(key)
-                if state is not None:
-                    state["cell"] = cell
 
         threading.Thread(
             target=self._download_asset,
@@ -181,18 +179,17 @@ class WinterBearSkinPlugin(BasePlugin):
     def _download_asset(self, path):
         temp_path = path + ".tmp"
         try:
-            self._diagnostic_stage = "Загрузка исходной зимней TGS-композиции"
+            self._diagnostic_stage = "Загрузка зимней TGS-композиции"
             request = urllib.request.Request(
                 SKIN_ASSET_URL,
-                headers={"User-Agent": "ExteraGram-Winter-Bear/2.7.0"},
+                headers={"User-Agent": "ExteraGram-Winter-Bear/2.8.0"},
             )
             with urllib.request.urlopen(request, timeout=30) as response:
                 encoded = response.read(900000)
             raw = base64.b64decode(encoded.strip(), validate=True)
             if len(raw) < 1000 or raw[:2] != b"\x1f\x8b":
                 raise ValueError("Скачанный ресурс не является gzip/TGS")
-            decoded = gzip.decompress(raw)
-            composition = json.loads(decoded.decode("utf-8"))
+            composition = json.loads(gzip.decompress(raw).decode("utf-8"))
             if (
                 composition.get("w") != 512
                 or composition.get("h") != 512
@@ -201,27 +198,26 @@ class WinterBearSkinPlugin(BasePlugin):
             ):
                 raise ValueError("Неожиданные параметры TGS-композиции")
             names = {x.get("nm") for x in composition.get("layers", [])}
-            if not {"Winter Scarf", "Winter Candy Cane", "Winter Rosy Cheeks"}.issubset(names):
+            required = {
+                "Winter Scarf",
+                "Winter Candy Cane",
+                "Winter Rosy Cheeks",
+            }
+            if not required.issubset(names):
                 raise ValueError("В TGS отсутствуют обязательные зимние слои")
             if "Winter Santa Hat" in names or "Winter Gift In Paws" in names:
                 raise ValueError("Загружен устаревший вариант зимнего скина")
+
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(temp_path, "wb") as target:
                 target.write(raw)
             os.replace(temp_path, path)
+
             self._download_count += 1
             self._download_failed = False
-            self._last_error = "—"
             self._diagnostic_stage = "Зимняя TGS-композиция загружена"
             self._last_event = f"Ресурс готов · {len(raw)} байт · 60 FPS · 180 кадров"
-            with self._lock:
-                cells = [x.get("cell") for x in self._states.values() if x.get("cell") is not None]
-            for cell in cells:
-                try:
-                    cell.postInvalidate()
-                    cell.invalidateCustom()
-                except Exception:
-                    pass
+            run_on_ui_thread(self._apply_pending)
         except Exception as e:
             self._download_failed = True
             self._diagnostic_stage = "Загрузка зимней TGS-композиции"
@@ -237,150 +233,265 @@ class WinterBearSkinPlugin(BasePlugin):
             with self._download_lock:
                 self._download_in_progress = False
 
-    def _after_universal_bind(self, param):
-        self._adapter_bind_count += 1
-        try:
-            args = param.args
-            if args is None or len(args) < 2:
-                return
-            holder = args[0]
-            position = int(args[1])
-            item = param.thisObject.getItem(position)
-            cell = holder.itemView
-            if "GiftCell" not in str(cell.getClass().getName()):
-                return
-
-            self._bind_count += 1
-            gift = getattr(item, "object", None)
-            self._register_cell(cell, gift, "UniversalAdapter.onBindViewHolder")
-        except Exception as e:
-            self._diagnostic_stage = "Чтение карточки подарка"
-            self._record_error(e)
-            self.logger.exception("Could not inspect GiftSheet adapter item")
-
-    def _after_factory_bind(self, param):
-        try:
-            args = param.args
-            if args is None or len(args) < 2:
-                return
-            cell = args[0]
-            item = args[1]
-            gift = getattr(item, "object", None)
-            self._register_cell(cell, gift, "GiftCell.Factory.bindView")
-        except Exception as e:
-            self._diagnostic_stage = "Чтение резервной карточки"
-            self._record_error(e)
-            self.logger.exception("Could not inspect GiftCell factory item")
-
-    def _register_cell(self, cell, gift, source):
-        key = self._identity(cell)
-        if self._gift_id(gift) != BEAR_GIFT_ID:
-            with self._lock:
-                self._states.pop(key, None)
-            self._last_event = f"{source}: не мишка"
-            return
-
-        image = cell.imageView
-        receiver = image.getImageReceiver()
-        state = {
-            "cell": cell,
-            "image": image,
+    def _receiver_state(self, view, receiver, kind, parent, image_view=None):
+        return {
+            "view": view,
             "receiver": receiver,
             "receiver_id": self._identity(receiver),
-            "gift": gift,
-            "original_image_location": receiver.getImageLocation(),
-            "original_image_filter": receiver.getImageFilter(),
-            "original_thumb_location": receiver.getThumbLocation(),
-            "original_thumb_filter": receiver.getThumbFilter(),
+            "kind": kind,
+            "parent": parent,
+            "image_view": image_view,
+            "image_location": receiver.getImageLocation(),
+            "image_filter": receiver.getImageFilter(),
+            "thumb_location": receiver.getThumbLocation(),
+            "thumb_filter": receiver.getThumbFilter(),
             "applied": False,
+            "drawable": None,
         }
-        with self._lock:
-            self._states[key] = state
-        self._bear_count += 1
-        self._diagnostic_stage = "Подготовка оригинальной TGS-анимации"
-        self._last_event = "Мишка найдена · трость и щёки следуют за головой, шарф — за корпусом"
-        path = self._ensure_asset(image.getContext(), cell)
-        if path:
-            self._apply_skin(cell, state)
 
-    def _before_custom_draw(self, param):
+    def _register_target(self, view, receiver, kind, parent, image_view=None):
+        key = self._identity(view)
+        with self._lock:
+            old = self._states.get(key)
+            if (
+                old is not None
+                and old.get("applied")
+                and old.get("receiver_id") == self._identity(receiver)
+            ):
+                return
+
+            self._states[key] = self._receiver_state(
+                view, receiver, kind, parent, image_view
+            )
+
+        self._diagnostic_stage = "Подготовка зимней TGS-анимации"
+        self._last_event = "Подарок-мишку обнаружен · готовлю замену модели"
+        path = self._ensure_asset(view.getContext())
+        if path:
+            self._apply_pending()
+
+    def _after_gift_cell(self, param):
+        self._gift_cell_calls += 1
         try:
             cell = param.thisObject
-            key = self._identity(cell)
-            with self._lock:
-                state = self._states.get(key)
-            if state is None or state.get("applied"):
+            gift = param.args[0] if param.args else None
+            gift_id = self._gift_id(gift)
+            if gift_id != BEAR_GIFT_ID:
+                with self._lock:
+                    self._states.pop(self._identity(cell), None)
                 return
-            image = state.get("image")
-            if image is None:
-                return
-            path = self._ensure_asset(image.getContext(), cell)
-            if path:
-                self._apply_skin(cell, state)
-        except Exception as e:
-            self._diagnostic_stage = "Применение зимней TGS-анимации"
-            self._record_error(e)
-            self.logger.exception("Could not apply native winter TGS animation")
 
-    def _apply_skin(self, cell, state):
+            image_view = cell.imageView
+            receiver = image_view.getImageReceiver()
+            self._bear_catalog += 1
+            self._register_target(cell, receiver, "gift-cell", gift, image_view)
+
+            # Это только локальная надпись интерфейса. gift.stars не изменяется,
+            # серверная цена и реальное списание Telegram остаются прежними.
+            try:
+                self._set_catalog_price(cell)
+            except Exception as e:
+                self._diagnostic_stage = "Визуальная цена в каталоге"
+                self._record_error(e)
+        except Exception as e:
+            self._diagnostic_stage = "Обработка GiftCell.setStarsGift"
+            self._record_error(e)
+            self.logger.exception("Could not process bear gift cell")
+
+    def _after_chat_action(self, param):
+        self._chat_action_calls += 1
+        try:
+            cell = param.thisObject
+            message = self._read_field(cell, "currentMessageObject")
+            owner = self._read_field(message, "messageOwner")
+            action = self._read_field(owner, "action")
+            gift = self._read_field(action, "gift")
+
+            if self._gift_id(gift) != BEAR_GIFT_ID:
+                with self._lock:
+                    self._states.pop(self._identity(cell), None)
+                return
+
+            receiver = cell.getPhotoImage()
+            if receiver is None:
+                return
+            self._bear_messages += 1
+            self._register_target(cell, receiver, "chat-action", message)
+        except Exception as e:
+            self._diagnostic_stage = "Обработка ChatActionCell.setMessageObject"
+            self._record_error(e)
+            self.logger.exception("Could not process bear gift message")
+
+    def _apply_pending(self):
+        with self._lock:
+            states = list(self._states.values())
+        for state in states:
+            try:
+                self._apply_skin(state)
+            except Exception as e:
+                self._diagnostic_stage = "Применение модели к ImageReceiver"
+                self._record_error(e)
+                self.logger.exception("Could not apply winter TGS to receiver")
+
+    def _apply_skin(self, state):
         if state.get("applied"):
             return
         path = self._skin_path
         if not path or not os.path.isfile(path):
             return
-        image = state.get("image")
+
+        view = state.get("view")
         receiver = state.get("receiver")
-        if image is None or receiver is None:
-            return
-        current = image.getImageReceiver()
-        if self._identity(current) != state.get("receiver_id"):
+        if view is None or receiver is None:
             return
 
         try:
-            self._diagnostic_stage = "Создание RLottieDrawable из TGS"
+            if state["kind"] == "gift-cell":
+                current_receiver = view.imageView.getImageReceiver()
+            else:
+                current_receiver = view.getPhotoImage()
+            if current_receiver is None or self._identity(current_receiver) != state["receiver_id"]:
+                return
+
+            width = 160
+            height = 160
+            try:
+                width = int(round(float(receiver.getImageWidth()))) or 160
+                height = int(round(float(receiver.getImageHeight()))) or 160
+            except Exception:
+                pass
+            width = max(80, min(width, 512))
+            height = max(80, min(height, 512))
+
+            self._diagnostic_stage = "Создание RLottieDrawable"
             File = jclass("java.io.File")
             RLottieDrawable = jclass("org.telegram.ui.Components.RLottieDrawable")
-            width = int(image.getWidth()) or 256
-            height = int(image.getHeight()) or 256
             drawable = RLottieDrawable(
                 File(path), None, width, height, None, False, None, 0, False
             )
             if drawable is None:
                 raise RuntimeError("RLottieDrawable не создан")
-            try:
-                drawable.setAutoRepeat(int(receiver.getAutoRepeat()))
-            except Exception:
-                pass
+
             receiver.setImageBitmap(drawable)
             state["applied"] = True
-            state["skin_drawable"] = drawable
-            self._applied_count += 1
-            self._diagnostic_stage = "Зимняя анимация активна"
-            self._last_event = "Зимняя композиция активна · сохранены 60 FPS и движения исходного скелета"
+            state["drawable"] = drawable
+            self._applied += 1
+            self._diagnostic_stage = "Зимняя модель активна"
+            self._last_event = (
+                f"Модель применена: {state['kind']} · 60 FPS · "
+                "трость/щёки за головой, шарф за корпусом"
+            )
             try:
-                cell.invalidateCustom()
-                cell.invalidate()
+                view.invalidate()
+                if state["kind"] == "gift-cell":
+                    view.invalidateCustom()
             except Exception:
                 pass
+        except Exception:
+            raise
+
+    def _set_catalog_price(self, cell):
+        price_view = self._read_field(cell, "priceView")
+        if price_view is None:
+            raise RuntimeError("GiftCell.priceView не найден")
+        StarsIntroActivity = jclass("org.telegram.ui.Stars.StarsIntroActivity")
+        displayed = StarsIntroActivity.replaceStarsWithPlain(
+            "XTR " + str(DISPLAY_PRICE_STARS), 0.71
+        )
+        price_view.setText(displayed)
+        self._price_updates += 1
+
+    def _after_send_button(self, param):
+        self._send_button_calls += 1
+        try:
+            sheet = param.thisObject
+            gift = self._read_field(sheet, "starGift")
+            if self._gift_id(gift) != BEAR_GIFT_ID:
+                return
+
+            button = self._read_field(sheet, "button")
+            if button is None:
+                raise RuntimeError("SendGiftSheet.button не найден")
+
+            self_flag = bool(self._read_field(sheet, "self", False))
+            locale = jclass("org.telegram.messenger.LocaleController")
+            stars_activity = jclass("org.telegram.ui.Stars.StarsIntroActivity")
+            key = "Gift2SendSelf" if self_flag else "Gift2Send"
+            label = locale.formatPluralStringComma(key, DISPLAY_PRICE_STARS)
+            label = stars_activity.replaceStarsWithPlain(label, 0.95)
+            animated = bool(param.args[0]) if param.args else False
+            button.setText(label, animated)
+            self._price_updates += 1
+            self._last_event = (
+                "Визуальная цена в каталоге/окне отправки: 50 ⭐ "
+                "(фактическая цена Telegram не меняется)"
+            )
         except Exception as e:
-            self._diagnostic_stage = "Создание RLottieDrawable из TGS"
+            self._diagnostic_stage = "Визуальная цена в окне отправки"
             self._record_error(e)
-            self._last_event = "Не удалось запустить зимнюю TGS-анимацию"
-            self.logger.exception("Could not construct native winter RLottieDrawable")
+            self.logger.exception("Could not override local send button label")
+
+    def _restore_state(self, state):
+        if not state.get("applied"):
+            return
+        view = state.get("view")
+        receiver = state.get("receiver")
+        if view is None or receiver is None:
+            return
+        try:
+            if state["kind"] == "gift-cell":
+                current_receiver = view.imageView.getImageReceiver()
+            else:
+                current_receiver = view.getPhotoImage()
+            if current_receiver is None or self._identity(current_receiver) != state["receiver_id"]:
+                return
+
+            location = state.get("image_location")
+            if location is None:
+                return
+            if state["kind"] == "gift-cell":
+                view.imageView.setImage(
+                    location,
+                    state.get("image_filter"),
+                    state.get("thumb_location"),
+                    state.get("thumb_filter"),
+                    None,
+                    state.get("parent"),
+                )
+            else:
+                receiver.setImage(
+                    location,
+                    state.get("image_filter"),
+                    None,
+                    "tgs",
+                    state.get("parent"),
+                    1,
+                )
+        except Exception:
+            pass
 
     def create_settings(self):
         details = (
-            f"Карточки: {self._bind_count} · мишки: {self._bear_count} · "
-            f"применено: {self._applied_count}\n"
-            f"Загрузок: {self._download_count} · adapter={self._adapter_hook_count} · "
-            f"customDraw={self._custom_draw_hook_count} · factory={self._factory_hook_count}"
+            f"Каталог: {self._bear_catalog} · сообщения: {self._bear_messages} · "
+            f"применено: {self._applied}\n"
+            f"Ценник обновлён: {self._price_updates} · загрузок: {self._download_count}\n"
+            f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
+            f"SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
             Header(text="Диагностика зимнего скина"),
-            Text(text="Этап", subtext=self._diagnostic_stage[:80]),
-            Text(text="Состояние", subtext=self._last_event[:100]),
-            Text(text="Ошибка", subtext=self._last_error[:120] if self._last_error != "—" else "Нет"),
-            Text(text="Скопировать диагностику", subtext="Скопировать подробности для проверки", on_click=self._copy_diagnostics),
+            Text(text="Этап", subtext=self._diagnostic_stage[:90]),
+            Text(text="Состояние", subtext=self._last_event[:140]),
+            Text(text="Ошибка", subtext=self._last_error[:140] if self._last_error != "—" else "Нет"),
+            Text(
+                text="Цена",
+                subtext="50 ⭐ отображаются локально. Реальная цена Telegram не изменяется.",
+            ),
+            Text(
+                text="Скопировать диагностику",
+                subtext="Скопировать точки отрисовки, события и ошибки",
+                on_click=self._copy_diagnostics,
+            ),
             Text(text="Статистика", subtext=details, on_click=self._refresh_diagnostics),
         ]
 
@@ -393,11 +504,12 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Winter Bear Skin {__version__}\n"
             f"Этап: {self._diagnostic_stage}\n"
             f"Событие: {self._last_event}\n"
-            f"Хуки: adapter={self._adapter_hook_count}; factory={self._factory_hook_count}; "
-            f"customDraw={self._custom_draw_hook_count}\n"
-            f"Вызовы адаптера: {self._adapter_bind_count}; карточки: {self._bind_count}; "
-            f"мишки: {self._bear_count}; применено: {self._applied_count}\n"
-            f"Загрузок ресурса: {self._download_count}\n"
+            f"GiftCell hooks/calls: {self._gift_cell_hooks}/{self._gift_cell_calls}\n"
+            f"ChatActionCell hooks/calls: {self._chat_action_hooks}/{self._chat_action_calls}\n"
+            f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
+            f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
+            f"Применено анимаций: {self._applied}; обновлений цены: {self._price_updates}\n"
+            f"Загрузок TGS: {self._download_count}\n"
             f"Ошибка: {self._last_error}\n"
             f"Этап ошибки: {self._last_error_stage}\n"
             f"Стек: {self._last_traceback}"
@@ -409,30 +521,9 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
 
     def on_plugin_unload(self):
-        # Восстанавливаем исходный TGS, если экран подарков всё ещё открыт.
         with self._lock:
             states = list(self._states.values())
             self._states.clear()
         for state in states:
-            try:
-                if not state.get("applied"):
-                    continue
-                image = state.get("image")
-                receiver = state.get("receiver")
-                if image is None or receiver is None:
-                    continue
-                if self._identity(image.getImageReceiver()) != state.get("receiver_id"):
-                    continue
-                location = state.get("original_image_location")
-                if location is not None:
-                    image.setImage(
-                        location,
-                        state.get("original_image_filter"),
-                        state.get("original_thumb_location"),
-                        state.get("original_thumb_filter"),
-                        None,
-                        state.get("gift"),
-                    )
-            except Exception:
-                pass
+            self._restore_state(state)
         self._skin_path = None
