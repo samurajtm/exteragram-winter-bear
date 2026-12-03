@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
 __author__ = "samurajtm"
-__version__ = "2.4.6"
+__version__ = "2.4.7"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -49,6 +49,7 @@ class WinterBearSkinPlugin(BasePlugin):
         # ColorSpace exception as if it came from the current version.
         self._last_error = "—"
         self._last_traceback = "Ошибка в текущем запуске ещё не зарегистрирована"
+        self._last_error_stage = "—"
 
         # На экране покупки подарков 13.2.2 GiftSheet использует
         # UniversalAdapter. Его onBindViewHolder получает фактическую
@@ -122,8 +123,10 @@ class WinterBearSkinPlugin(BasePlugin):
         error_type = type(error).__name__
         message = str(error).replace("\n", " ").strip()
         self._last_error = f"{error_type}: {message}"[:110]
+        self._last_error_stage = self._diagnostic_stage
         try:
-            self._last_traceback = traceback.format_exc()[-1800:]
+            trace = traceback.format_exc()
+            self._last_traceback = trace if len(trace) <= 1800 else (trace[:850] + "\\n... traceback truncated ...\\n" + trace[-850:])
         except Exception:
             self._last_traceback = repr(error)
 
@@ -322,6 +325,7 @@ class WinterBearSkinPlugin(BasePlugin):
         # Clear any previous exception before this fresh bear attempt.
         self._last_error = "—"
         self._last_traceback = "Ошибка в текущей попытке не зарегистрирована"
+        self._last_error_stage = "—"
         animation = self._make_animation(image)
         image.setImageDrawable(animation)
         animation.setCallback(image)
@@ -347,13 +351,16 @@ class WinterBearSkinPlugin(BasePlugin):
     def _paint(color, stroke=0):
         Paint = jclass("android.graphics.Paint")
         p = Paint(Paint.ANTI_ALIAS_FLAG)
-        # Force the Java int overload. A Python int can be bridged as a
-        # Java long, making Paint.setColor(long) interpret ARGB bits as a
-        # packed ColorLong and call ColorSpace.get() with an invalid ID.
-        Color = jclass("android.graphics.Color")
+        # Avoid Paint.setColor(int/long) overload resolution entirely.
+        # Some Python-Java bridges select setColor(long), which treats an
+        # ARGB integer as a packed ColorLong and can throw ColorSpace.get
+        # "Invalid ID: 63". setARGB has one unambiguous four-int signature.
         argb = int(color) & 0xFFFFFFFF
-        color_hex = "#{:08X}".format(argb)
-        p.setColor(Color.parseColor(color_hex))
+        alpha = (argb >> 24) & 0xFF
+        red = (argb >> 16) & 0xFF
+        green = (argb >> 8) & 0xFF
+        blue = argb & 0xFF
+        p.setARGB(alpha, red, green, blue)
         if stroke:
             p.setStyle(Paint.Style.STROKE)
             p.setStrokeWidth(float(stroke))
