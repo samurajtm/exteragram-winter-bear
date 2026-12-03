@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Не меняет данные Telegram и не тратит Stars."
 __author__ = "samurajtm"
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -24,37 +24,52 @@ class WinterBearSkinPlugin(BasePlugin):
         self._animations = {}
         self._hook_installed = False
         self._hook_count = 0
+        self._adapter_hook_count = 0
         self._factory_hook_count = 0
         self._cell_hook_count = 0
+        self._adapter_bind_count = 0
         self._bind_count = 0
         self._bear_count = 0
-        self._last_event = "Плагин загружен, ищем GiftCell.Factory"
+        self._last_event = "Плагин загружен, ищем UniversalAdapter"
         self._last_arg = "—"
         self._last_error = "—"
 
-        # Основной хук ставится на Factory.bindView: это точка, где UItem
-        # уже содержит подарок, а GiftCell уже создана и готова к отрисовке.
+        # На экране покупки подарков 13.2.2 GiftSheet использует
+        # UniversalAdapter. Его onBindViewHolder получает фактическую
+        # ViewHolder и позицию уже при привязке строки RecyclerView.
         try:
-            factory_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell$Factory")
-            if factory_cls is not None:
-                factory_hooks = self.hook_all_methods(
-                    factory_cls, "bindView", after=self._after_factory_bind
+            adapter_cls = find_class("org.telegram.ui.Components.UniversalAdapter")
+            if adapter_cls is not None:
+                adapter_hooks = self.hook_all_methods(
+                    adapter_cls, "onBindViewHolder", after=self._after_universal_bind
                 )
-                if factory_hooks:
-                    self._factory_hook_count = len(factory_hooks)
+                if adapter_hooks:
+                    self._adapter_hook_count = len(adapter_hooks)
                     self._hook_installed = True
                     self._last_event = (
-                        f"GiftCell.Factory.bindView установлен; вариантов: "
-                        f"{self._factory_hook_count}"
+                        f"UniversalAdapter.onBindViewHolder установлен; "
+                        f"вариантов: {self._adapter_hook_count}"
                     )
                 else:
-                    self._last_error = "Factory найден, но хук bindView не установился"
+                    self._last_error = "UniversalAdapter найден, но onBindViewHolder не перехвачен"
             else:
-                self._last_error = "Класс GiftCell.Factory не найден"
+                self._last_error = "Класс UniversalAdapter не найден"
 
-            # Резервный хук нужен только если Factory.bindView недоступен
-            # в конкретной сборке. Одновременно оба хука не ставим,
-            # чтобы не запускать анимацию дважды на одну карточку.
+            # Резервные точки используем только при недоступности адаптера.
+            if not self._hook_installed:
+                factory_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell$Factory")
+                if factory_cls is not None:
+                    factory_hooks = self.hook_all_methods(
+                        factory_cls, "bindView", after=self._after_factory_bind
+                    )
+                    if factory_hooks:
+                        self._factory_hook_count = len(factory_hooks)
+                        self._hook_installed = True
+                        self._last_event = (
+                            f"GiftCell.Factory.bindView установлен; "
+                            f"вариантов: {self._factory_hook_count}"
+                        )
+
             if not self._hook_installed:
                 cell_cls = find_class("org.telegram.ui.Gifts.GiftSheet$GiftCell")
                 if cell_cls is not None:
@@ -68,15 +83,16 @@ class WinterBearSkinPlugin(BasePlugin):
                             f"Резервный GiftCell.setStarsGift установлен; "
                             f"вариантов: {self._cell_hook_count}"
                         )
-                    else:
-                        self._last_event = "Не удалось установить Factory.bindView и резервный setStarsGift"
-                else:
-                    self._last_event = "Не найдены ни GiftCell.Factory, ни GiftCell"
 
-            self._hook_count = self._factory_hook_count + self._cell_hook_count
+            self._hook_count = (
+                self._adapter_hook_count
+                + self._factory_hook_count
+                + self._cell_hook_count
+            )
             if self._hook_installed:
                 self.logger.info(self._last_event)
             else:
+                self._last_event = "Не удалось установить ни один хук каталога"
                 self.logger.error(self._last_event)
         except Exception as e:
             self._last_event = "Ошибка при установке хука"
@@ -84,17 +100,21 @@ class WinterBearSkinPlugin(BasePlugin):
             self.logger.exception("Hook installation failed")
 
     def create_settings(self):
-        source = (
-            "GiftCell.Factory.bindView"
-            if self._factory_hook_count
-            else "GiftCell.setStarsGift (резерв)"
-            if self._cell_hook_count
-            else "не определён"
-        )
+        if self._adapter_hook_count:
+            source = "UniversalAdapter.onBindViewHolder"
+        elif self._factory_hook_count:
+            source = "GiftCell.Factory.bindView (резерв)"
+        elif self._cell_hook_count:
+            source = "GiftCell.setStarsGift (резерв)"
+        else:
+            source = "не определён"
+
         details = (
             f"Хук: {'установлен' if self._hook_installed else 'не установлен'}"
             f" · источник: {source}"
-            f" · вызовов: {self._bind_count} · мишек: {self._bear_count}"
+            f" · вызовов адаптера: {self._adapter_bind_count}"
+            f" · карточек подарков: {self._bind_count}"
+            f" · мишек: {self._bear_count}"
         )
         return [
             SimpleNamespace(type="header", text="Диагностика"),
@@ -142,6 +162,42 @@ class WinterBearSkinPlugin(BasePlugin):
                 return str(type(value).__name__)
             except Exception:
                 return "неизвестный тип"
+
+    def _after_universal_bind(self, param):
+        self._adapter_bind_count += 1
+        try:
+            args = param.args
+            if args is None or len(args) < 2:
+                self._last_event = "onBindViewHolder вызван без ViewHolder и позиции"
+                self._last_arg = "Аргументы RecyclerView неполные"
+                return
+
+            holder = args[0]
+            position = int(args[1])
+            adapter = param.thisObject
+            item = adapter.getItem(position)
+            cell = holder.itemView
+            view_name = self._java_name(cell)
+
+            # UniversalAdapter обслуживает весь интерфейс приложения:
+            # анализируем только фактические GiftCell, остальные строки
+            # не затрагиваем и не меняем.
+            if "GiftCell" not in view_name:
+                return
+
+            self._bind_count += 1
+            gift = getattr(item, "object", None)
+            gift_id = self._gift_id(gift)
+            self._last_arg = (
+                f"position={position}; view={view_name}; "
+                f"item={self._java_name(item)}; gift={self._java_name(gift)}; "
+                f"id={gift_id if gift_id is not None else 'не прочитан'}"
+            )[:240]
+            self._apply_to_cell(cell, gift, "UniversalAdapter.onBindViewHolder")
+        except Exception as e:
+            self._last_error = str(e)[:240]
+            self._last_event = "Ошибка при анализе строки UniversalAdapter"
+            self.logger.exception("Could not inspect UniversalAdapter row")
 
     def _after_factory_bind(self, param):
         self._bind_count += 1
