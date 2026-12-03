@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Зимний образ Telegram-мишки: ледяной мех, шапка Санты с меховой опушкой и помпоном, красный шарф и снежинки.",
+      "description": "Зимний образ Telegram-мишки по оригинальному New Year’s Bear: мягкий колпак с наклонной меховой опушкой и помпоном слева, красный шарф и снег.",
       "author": "samurajtm",
-      "version": "2.9.0",
+      "version": "2.10.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "4f1e13351e35f6b680237400c1f7e7c8e009ba0e607cb4531a7a41b11d86f684",
-      "size": 23619,
-      "updated_at": "2026-12-04T22:55:00Z"
+      "sha256": "ad6a19bb9e23ccf54af9fcadd33ac7dbd15e472c947c1b3eeb396a33a9e116c4",
+      "size": 34379,
+      "updated_at": "2026-12-04T00:00:00Z"
     }
   ]
 }
