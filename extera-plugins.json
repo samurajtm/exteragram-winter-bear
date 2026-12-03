@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "name": "Winter Bear Skin",
+  "description": "Локальные визуальные модификации ExteraGram",
+  "author": "samurajtm",
+  "homepage": "https://github.com/samurajtm/exteragram-winter-bear",
+  "plugins": [
+    {
+      "id": "winter_bear_skin",
+      "name": "Winter Bear Skin",
+      "description": "Локальная анимированная подмена обычного подарка «Мишка» за 15 ⭐. Только визуально, без изменения данных Telegram.",
+      "author": "samurajtm",
+      "version": "2.0.0",
+      "icon": "exteraPlugins/1",
+      "app_version": ">=12.5.1",
+      "sdk_version": ">=1.4.4.3",
+      "category": ["media"],
+      "file": "winter_bear_skin.plugin",
+      "sha256": "617c0e97e1decd9ea085c2b5f7d0bd6300b6277b20d7003022c8c0c623be4abb",
+      "size": 6654,
+      "updated_at": "2026-12-03T17:00:00Z"
+    }
+  ]
+}
