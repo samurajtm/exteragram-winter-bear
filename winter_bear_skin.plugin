@@ -116,7 +116,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._last_error_stage = self._diagnostic_stage
         try:
             trace = traceback.format_exc()
-            self._last_traceback = trace if len(trace) <= 1800 else trace[:850] + "\\n... traceback truncated ...\\n" + trace[-850:]
+            self._last_traceback = trace if len(trace) <= 1800 else trace[:850] + "\n... traceback truncated ...\n" + trace[-850:]
         except Exception:
             self._last_traceback = repr(error)
 
@@ -378,16 +378,16 @@ class WinterBearSkinPlugin(BasePlugin):
 
     def _copy_diagnostics(self, view=None):
         report = (
-            f"Winter Bear Skin {__version__}\\n"
-            f"Этап: {self._diagnostic_stage}\\n"
-            f"Событие: {self._last_event}\\n"
+            f"Winter Bear Skin {__version__}\n"
+            f"Этап: {self._diagnostic_stage}\n"
+            f"Событие: {self._last_event}\n"
             f"Хуки: adapter={self._adapter_hook_count}; factory={self._factory_hook_count}; "
-            f"customDraw={self._custom_draw_hook_count}\\n"
+            f"customDraw={self._custom_draw_hook_count}\n"
             f"Вызовы адаптера: {self._adapter_bind_count}; карточки: {self._bind_count}; "
-            f"мишки: {self._bear_count}; применено: {self._applied_count}\\n"
-            f"Загрузок ресурса: {self._download_count}\\n"
-            f"Ошибка: {self._last_error}\\n"
-            f"Этап ошибки: {self._last_error_stage}\\n"
+            f"мишки: {self._bear_count}; применено: {self._applied_count}\n"
+            f"Загрузок ресурса: {self._download_count}\n"
+            f"Ошибка: {self._last_error}\n"
+            f"Этап ошибки: {self._last_error_stage}\n"
             f"Стек: {self._last_traceback}"
         )
         try:
