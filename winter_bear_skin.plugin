@@ -11,7 +11,7 @@ __category__ = "media"
 from base_plugin import BasePlugin, MethodHook
 from hook_utils import find_class
 from java import jclass
-from types import SimpleNamespace
+from ui.settings import Header, Text
 
 BEAR_GIFT_ID = 5170233102089322756
 FRAME_COUNT = 8
@@ -109,6 +109,11 @@ class WinterBearSkinPlugin(BasePlugin):
             self._last_error = str(e)[:240]
             self.logger.exception("Hook installation failed")
 
+    def _refresh_diagnostics(self, view=None):
+        # Rebuild the settings page so it reads live counters from the hooks.
+        current = int(self.get_setting("_diag_refresh", 0) or 0)
+        self.set_setting("_diag_refresh", current + 1, reload_settings=True)
+
     def create_settings(self):
         if self._adapter_hook_count:
             source = "UniversalAdapter.onBindViewHolder"
@@ -127,10 +132,15 @@ class WinterBearSkinPlugin(BasePlugin):
             f" · мишек: {self._bear_count}"
         )
         return [
-            SimpleNamespace(type="header", text="Диагностика"),
-            SimpleNamespace(type="text", text=self._last_event, subtext=details),
-            SimpleNamespace(type="text", text="Последний аргумент", subtext=self._last_arg),
-            SimpleNamespace(type="text", text="Последняя ошибка", subtext=self._last_error),
+            Header(text="Диагностика"),
+            Text(text=self._last_event, subtext=details),
+            Text(text="Последний аргумент", subtext=self._last_arg),
+            Text(text="Последняя ошибка", subtext=self._last_error),
+            Text(
+                text="Обновить диагностику",
+                subtext="Перечитать счётчики и последнее событие",
+                on_click=self._refresh_diagnostics,
+            ),
         ]
 
     def on_plugin_unload(self):
