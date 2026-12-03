@@ -342,13 +342,13 @@ class WinterBearSkinPlugin(BasePlugin):
     def _paint(color, stroke=0):
         Paint = jclass("android.graphics.Paint")
         p = Paint(Paint.ANTI_ALIAS_FLAG)
-        # Android Paint.setColor expects a signed Java 32-bit ARGB int.
-        # Keep Python's unsigned 0xAARRGGBB literals from being treated
-        # as an invalid bridge/resource identifier.
-        color = int(color) & 0xFFFFFFFF
-        if color >= 0x80000000:
-            color -= 0x100000000
-        p.setColor(color)
+        # Force the Java int overload. A Python int can be bridged as a
+        # Java long, making Paint.setColor(long) interpret ARGB bits as a
+        # packed ColorLong and call ColorSpace.get() with an invalid ID.
+        Color = jclass("android.graphics.Color")
+        argb = int(color) & 0xFFFFFFFF
+        color_hex = "#{:08X}".format(argb)
+        p.setColor(Color.parseColor(color_hex))
         if stroke:
             p.setStyle(Paint.Style.STROKE)
             p.setStrokeWidth(float(stroke))
