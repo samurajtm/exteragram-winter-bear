@@ -767,10 +767,28 @@ class WinterBearSkinPlugin(BasePlugin):
         ribbon = self._read_field(cell, "ribbon")
         if ribbon is None:
             raise RuntimeError("GiftCell.ribbon не найден")
+
+        if key not in self._rare_cells:
+            drawable = self._read_field(ribbon, "drawable")
+            paint = self._read_field(drawable, "paint")
+            stroke_paint = self._read_field(drawable, "strokePaint")
+            self._rare_cells[key] = {
+                "cell": cell,
+                "text": ribbon.getText(),
+                "visibility": int(ribbon.getVisibility()),
+                "paint_color": int(paint.getColor()) if paint is not None else None,
+                "paint_shader": paint.getShader() if paint is not None else None,
+                "stroke_color": int(stroke_paint.getColor()) if stroke_paint is not None else None,
+                "ribbon_color_key": int(self._read_field(cell, "ribbonColorKey", -1)),
+                "ribbon_stroke_themed": bool(self._read_field(cell, "ribbonStrokeThemed", False)),
+            }
+
         ribbon.setVisibility(0)
+        ribbon.setBackdrop(None)
         cell.setRibbonColor(-14185899)
+        ribbon.setStrokeColor(0)
+        self._write_field(cell, "ribbonStrokeThemed", False)
         cell.setRibbonText("Редкий")
-        self._rare_cells[key] = cell
 
     def _replace_chat_gift_price(self, cell, action, decoration):
         # The source value is Telegram's conversion amount; this local skin
@@ -1213,12 +1231,33 @@ class WinterBearSkinPlugin(BasePlugin):
         for state in states:
             self._restore_state(state)
 
-        for cell in list(self._rare_cells.values()):
+        for decoration in list(self._rare_cells.values()):
             try:
-                if int(cell.getGiftId()) == BEAR_GIFT_ID:
+                cell = decoration.get("cell")
+                if cell is not None and int(cell.getGiftId()) == BEAR_GIFT_ID:
                     ribbon = self._read_field(cell, "ribbon")
                     if ribbon is not None:
-                        ribbon.setVisibility(8)
+                        original_text = decoration.get("text")
+                        if original_text is not None:
+                            ribbon.setText(original_text, True)
+                        else:
+                            ribbon.setText("", True)
+                        ribbon.setVisibility(int(decoration.get("visibility", 8)))
+                        drawable = self._read_field(ribbon, "drawable")
+                        paint = self._read_field(drawable, "paint")
+                        stroke_paint = self._read_field(drawable, "strokePaint")
+                        original_color = decoration.get("paint_color")
+                        original_shader = decoration.get("paint_shader")
+                        original_stroke = decoration.get("stroke_color")
+                        if paint is not None and original_color is not None:
+                            paint.setColor(int(original_color))
+                            paint.setShader(original_shader)
+                        if stroke_paint is not None and original_stroke is not None:
+                            stroke_paint.setColor(int(original_stroke))
+                        self._write_field(cell, "ribbonColorKey", int(decoration.get("ribbon_color_key", -1)))
+                        self._write_field(cell, "ribbonStrokeThemed", bool(decoration.get("ribbon_stroke_themed", False)))
+                        drawable.invalidateSelf()
+                        ribbon.invalidate()
             except Exception:
                 pass
         self._rare_cells.clear()
