@@ -442,6 +442,202 @@ class WinterBearSkinPlugin(BasePlugin):
             raise ValueError("Не удалось привязать новогодний костюм к анимации корпуса")
         return composition
 
+    def _make_greenwich(self, composition, variant):
+        """Create a distinct green-wizard bear from a fresh copy of the original TGS."""
+        layers = composition.get("layers", [])
+        body = next((layer for layer in layers if layer.get("nm") == "Body"), None)
+        head = next((layer for layer in layers if layer.get("nm") == "Head"), None)
+        if body is None or body.get("ind") is None or head is None or head.get("ind") is None:
+            raise ValueError("Для Гринвича нужны исходные слои Body и Head")
+
+        palettes = {
+            "moss": {
+                "fur_dark": [0.075, 0.20, 0.105], "fur_mid": [0.20, 0.40, 0.19], "fur_light": [0.57, 0.72, 0.38],
+                "robe": [0.055, 0.19, 0.105], "robe_light": [0.23, 0.39, 0.17],
+                "hat": [0.09, 0.25, 0.14], "hat_light": [0.30, 0.48, 0.22],
+                "gold": [1.0, 0.70, 0.20], "eye": [0.98, 0.76, 0.24], "accent": [0.78, 0.88, 0.50],
+            },
+            "emerald": {
+                "fur_dark": [0.018, 0.15, 0.085], "fur_mid": [0.035, 0.36, 0.20], "fur_light": [0.31, 0.65, 0.39],
+                "robe": [0.012, 0.12, 0.075], "robe_light": [0.035, 0.32, 0.18],
+                "hat": [0.025, 0.20, 0.13], "hat_light": [0.08, 0.43, 0.25],
+                "gold": [1.0, 0.76, 0.24], "eye": [0.42, 0.94, 0.69], "accent": [0.68, 0.96, 0.78],
+            },
+            "moon": {
+                "fur_dark": [0.045, 0.16, 0.20], "fur_mid": [0.10, 0.36, 0.43], "fur_light": [0.48, 0.73, 0.72],
+                "robe": [0.035, 0.13, 0.20], "robe_light": [0.10, 0.29, 0.38],
+                "hat": [0.055, 0.17, 0.29], "hat_light": [0.12, 0.34, 0.47],
+                "gold": [0.96, 0.78, 0.37], "eye": [0.78, 0.92, 0.97], "accent": [0.66, 0.83, 0.95],
+            },
+        }
+        palette = palettes.get(variant)
+        if palette is None:
+            raise ValueError("Неизвестная палитра Гринвича")
+
+        # Recolor only the bear's fur layers. Eyes, muzzle, nose and original face details stay intact.
+        fur_names = {
+            "Body", "Head", "Hand R 2", "Hand L", "Hand R",
+            "Leg R 2", "Leg R", "Leg L 2", "Leg L", "Ears1", "Ears 2",
+        }
+        recolored = [0]
+
+        def recolor_tree(node):
+            if isinstance(node, dict):
+                if node.get("ty") in ("fl", "st"):
+                    color = node.get("c")
+                    if isinstance(color, dict) and color.get("a", 0) == 0:
+                        rgba = color.get("k")
+                        if isinstance(rgba, list) and len(rgba) >= 3 and all(isinstance(v, (int, float)) for v in rgba[:3]):
+                            r, g, b = [float(v) for v in rgba[:3]]
+                            # Warm brown fur only: leave pink, black, ivory and bright gold untouched.
+                            if 0.10 < r < 0.90 and r > g * 1.12 and g > b * 1.06 and (r - g) < 0.48:
+                                lum = max(0.0, min(1.0, 0.2126 * r + 0.7152 * g + 0.0722 * b))
+                                t = max(0.0, min(1.0, (lum - 0.12) / 0.72))
+                                if t < 0.5:
+                                    a = t * 2.0
+                                    lo, hi = palette["fur_dark"], palette["fur_mid"]
+                                else:
+                                    a = (t - 0.5) * 2.0
+                                    lo, hi = palette["fur_mid"], palette["fur_light"]
+                                mapped = [lo[i] * (1.0 - a) + hi[i] * a for i in range(3)]
+                                color["k"] = mapped + [float(rgba[3]) if len(rgba) > 3 else 1.0]
+                                recolored[0] += 1
+                for value in node.values():
+                    recolor_tree(value)
+            elif isinstance(node, list):
+                for value in node:
+                    recolor_tree(value)
+
+        target_count = 0
+        for layer in layers:
+            if layer.get("nm") in fur_names and isinstance(layer.get("shapes"), list):
+                target_count += 1
+                recolor_tree(layer["shapes"])
+        if target_count < 6 or recolored[0] < 4:
+            raise ValueError(
+                "Не удалось безопасно перекрасить мех Гринвича "
+                f"(слоёв: {target_count}, элементов: {recolored[0]})"
+            )
+
+        def shape_path(name, vertices, closed=True, tension=0.15):
+            count = len(vertices)
+            incoming, outgoing = [], []
+            for index, point in enumerate(vertices):
+                previous = vertices[index - 1] if index > 0 else (vertices[-1] if closed else point)
+                following = vertices[index + 1] if index < count - 1 else (vertices[0] if closed else point)
+                incoming.append([0, 0] if not closed and index == 0 else [
+                    (previous[0] - following[0]) * tension,
+                    (previous[1] - following[1]) * tension,
+                ])
+                outgoing.append([0, 0] if not closed and index == count - 1 else [
+                    (following[0] - previous[0]) * tension,
+                    (following[1] - previous[1]) * tension,
+                ])
+            return {"ty": "sh", "nm": name, "ks": {"a": 0, "k": {"i": incoming, "o": outgoing, "v": vertices, "c": closed}}}
+
+        def style(kind, name, color, width=None):
+            result = {"ty": kind, "nm": name, "c": {"a": 0, "k": list(color) + [1.0]}, "o": {"a": 0, "k": 100}}
+            if width is not None:
+                result["w"] = {"a": 0, "k": width}
+                result["lc"] = 2
+                result["lj"] = 2
+            return result
+
+        def group(name, vertices, fill, stroke=None, closed=True):
+            items = [shape_path(name + " path", vertices, closed)]
+            if fill is not None:
+                items.append(style("fl", name + " fill", fill))
+            if stroke is not None:
+                items.append(style("st", name + " outline", stroke[0], stroke[1]))
+            items.append({"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}})
+            return {"ty": "gr", "nm": name, "it": items}
+
+        def ellipse_group(name, center, size, fill, stroke=None):
+            ellipse = {
+                "ty": "el", "nm": name + " ellipse",
+                "p": {"a": 0, "k": [center[0], center[1], 0]},
+                "s": {"a": 0, "k": [size[0], size[1], 0]},
+            }
+            items = [ellipse, style("fl", name + " fill", fill)]
+            if stroke is not None:
+                items.append(style("st", name + " outline", stroke[0], stroke[1]))
+            items.append({"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}})
+            return {"ty": "gr", "nm": name, "it": items}
+
+        def star_points(cx, cy, outer, inner, count=5):
+            points = []
+            for i in range(count * 2):
+                radius = outer if i % 2 == 0 else inner
+                angle = -math.pi / 2 + i * math.pi / count
+                points.append([cx + math.cos(angle) * radius, cy + math.sin(angle) * radius])
+            return points
+
+        body_shapes = [
+            group("Greenwich flowing robe", [
+                [-47, -25], [-34, -39], [-17, -33], [0, -25], [17, -33], [34, -39],
+                [47, -25], [54, 14], [48, 65], [36, 105], [22, 111], [0, 104],
+                [-22, 111], [-36, 105], [-48, 65], [-54, 14],
+            ], palette["robe"], (palette["fur_dark"], 2.8)),
+            group("Golden robe edging", [[-40, -21], [-46, 18], [-39, 67], [-29, 98]], None, (palette["gold"], 2.5), False),
+            group("Golden robe edging right", [[40, -21], [46, 18], [39, 67], [29, 98]], None, (palette["gold"], 2.5), False),
+            group("Robe center seam", [[0, -18], [0, 91]], None, (palette["accent"], 1.5), False),
+            ellipse_group("Robe star clasp", [0, -15], [8, 8], palette["gold"], (palette["fur_dark"], 1.2)),
+        ]
+        cape_layer = {
+            "ddd": 0, "ind": max(int(x.get("ind", 0)) for x in layers) + 1,
+            "ty": 4, "nm": "Greenwich Robe " + variant, "parent": int(body["ind"]),
+            "sr": 1, "ks": {"o": {"a": 0, "k": 100}, "r": {"a": 0, "k": 0},
+                "p": {"a": 0, "k": [0, 0, 0]}, "a": {"a": 0, "k": [0, 0, 0]},
+                "s": {"a": 0, "k": [100, 100, 100]}},
+            "ao": 0, "shapes": body_shapes, "ip": composition.get("ip", 0),
+            "op": composition.get("op", 180), "st": 0, "bm": 0,
+        }
+
+        hat_shapes = [
+            group("Pointed Greenwich wizard hat", [
+                [-42, -50], [-35, -62], [-20, -69], [-7, -75], [7, -103],
+                [13, -78], [29, -67], [40, -59], [44, -50],
+            ], palette["hat"], (palette["fur_dark"], 2.6)),
+            group("Wizard hat brim", [
+                [-46, -51], [-37, -57], [-19, -59], [0, -56], [20, -59],
+                [38, -57], [47, -51], [40, -44], [-39, -44],
+            ], palette["hat_light"], (palette["fur_dark"], 2.0)),
+            ellipse_group("Third eye dark rim", [0, -17], [19, 13], palette["fur_dark"]),
+            ellipse_group("Third eye golden sclera", [0, -17], [14, 9], palette["eye"]),
+            ellipse_group("Third eye pupil", [0, -17], [5, 7], [0.025, 0.035, 0.03]),
+            ellipse_group("Third eye glint", [-3, -20], [2.4, 2.4], [1.0, 1.0, 0.94]),
+        ]
+        if variant == "moon":
+            hat_shapes.append(group("Moon sigil", [
+                [20, -72], [24, -77], [32, -78], [27, -72], [24, -66], [20, -72],
+            ], palette["gold"], None))
+        elif variant == "emerald":
+            hat_shapes.append(group("Emerald star sigil", star_points(25, -72, 8, 3.5), palette["accent"], (palette["fur_dark"], 0.9)))
+        else:
+            hat_shapes.append(group("Forest star sigil", star_points(25, -72, 8, 3.5), palette["gold"], (palette["fur_dark"], 0.9)))
+
+        head_layer = {
+            "ddd": 0, "ind": cape_layer["ind"] + 1,
+            "ty": 4, "nm": "Greenwich Third Eye and Wizard Hat " + variant, "parent": int(head["ind"]),
+            "sr": 1, "ks": {"o": {"a": 0, "k": 100}, "r": {"a": 0, "k": 0},
+                "p": {"a": 0, "k": [0, 0, 0]}, "a": {"a": 0, "k": [0, 0, 0]},
+                "s": {"a": 0, "k": [100, 100, 100]}},
+            "ao": 0, "shapes": hat_shapes, "ip": composition.get("ip", 0),
+            "op": composition.get("op", 180), "st": 0, "bm": 0,
+        }
+
+        # Insert each accessory next to its own animated parent; the bear's
+        # original face, paws, and motion layers remain intact.
+        layers.insert(layers.index(body), cape_layer)
+        layers.insert(layers.index(head), head_layer)
+        composition["layers"] = layers
+        composition["nm"] = "Greenwich " + variant
+        if cape_layer["parent"] != body["ind"] or head_layer["parent"] != head["ind"]:
+            raise ValueError("Слои Гринвича потеряли привязку к анимации корпуса/головы")
+        if cape_layer["ind"] == head_layer["ind"]:
+            raise ValueError("Коллизия индексов слоёв Гринвича")
+        return composition
+
     def _receiver_state(self, view, receiver, kind, parent, image_view=None):
         return {
             "view": view,
