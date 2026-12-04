@@ -167,6 +167,24 @@ class WinterBearSkinPlugin(BasePlugin):
             pass
         return default
 
+    @staticmethod
+    def _write_field(obj, name, value):
+        if obj is None:
+            return False
+        try:
+            cls = obj.getClass()
+            while cls is not None:
+                try:
+                    field = cls.getDeclaredField(name)
+                    field.setAccessible(True)
+                    field.set(obj, value)
+                    return True
+                except Exception:
+                    cls = cls.getSuperclass()
+        except Exception:
+            pass
+        return False
+
     @classmethod
     def _gift_id(cls, value):
         candidate = value
@@ -697,8 +715,10 @@ class WinterBearSkinPlugin(BasePlugin):
                 with self._lock:
                     self._states.pop(key, None)
                 self._price_cells.pop(key, None)
+                self._rare_cells.pop(key, None)
                 return
 
+            self._apply_catalog_rare_badge(cell)
             image_view = cell.imageView
             receiver = image_view.getImageReceiver()
             self._bear_catalog += 1
@@ -726,6 +746,107 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
             self.logger.exception("Could not process bear gift cell")
 
+    def _apply_catalog_rare_badge(self, cell):
+        key = self._identity(cell)
+        ribbon = self._read_field(cell, "ribbon")
+        if ribbon is None:
+            raise RuntimeError("GiftCell.ribbon не найден")
+        ribbon.setVisibility(0)
+        cell.setRibbonColor(0xFF278A55)
+        cell.setRibbonText("Редкий")
+        self._rare_cells[key] = cell
+
+    def _replace_chat_gift_price(self, cell, action, decoration):
+        # The source value is Telegram's conversion amount; this local skin
+        # deliberately displays the configured 50-Star visual price instead.
+        if bool(self._read_field(action, "converted", False)) or bool(self._read_field(action, "refunded", False)):
+            return
+        custom_message = self._read_field(action, "message")
+        custom_text = self._read_field(custom_message, "text")
+        if custom_text is not None and str(custom_text).strip():
+            return
+
+        gift_text = self._read_field(cell, "giftPremiumText")
+        if gift_text is None:
+            return
+        static_layout = self._read_field(gift_text, "layout")
+        if static_layout is None:
+            return
+        source = static_layout.getText()
+        source_string = str(source)
+        matches = list(re.finditer(r"(?<!\\d)15(?!\\d)", source_string))
+        if not matches:
+            return
+
+        from android.text import SpannableStringBuilder
+        builder = SpannableStringBuilder(source)
+        for match in reversed(matches):
+            builder.replace(match.start(), match.end(), str(DISPLAY_PRICE_STARS))
+        gift_text.setText(builder, self._read_field(gift_text, "paint"), int(self._read_field(gift_text, "width")))
+        decoration["layout"] = gift_text
+        self._price_updates += 1
+
+    def _apply_chat_rare_badge(self, cell, message, action):
+        key = self._identity(cell)
+        message_id = self._identity(message)
+        decoration = self._chat_decorations.get(key)
+        if decoration is None or decoration.get("message_id") != message_id:
+            gift_text = self._read_field(cell, "giftPremiumText")
+            static_layout = self._read_field(gift_text, "layout")
+            decoration = {
+                "cell": cell,
+                "message": message,
+                "message_id": message_id,
+                "ribbon_text": self._read_field(cell, "giftRibbonText"),
+                "ribbon_path": self._read_field(cell, "giftRibbonPath"),
+                "ribbon_effect": self._read_field(cell, "giftRibbonPaintEffect"),
+                "layout": gift_text,
+                "original_text": static_layout.getText() if static_layout is not None else None,
+            }
+            self._chat_decorations[key] = decoration
+
+        Path = jclass("android.graphics.Path")
+        RibbonDrawable = jclass("org.telegram.ui.Gifts.GiftSheet$RibbonDrawable")
+        AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
+        Text = jclass("org.telegram.ui.Components.Text")
+        CornerPathEffect = jclass("android.graphics.CornerPathEffect")
+        ribbon_path = Path()
+        RibbonDrawable.fillRibbonPath(ribbon_path, 1.35, False)
+        ribbon_text = Text("Редкий", 10, AndroidUtilities.bold())
+        ribbon_effect = CornerPathEffect(AndroidUtilities.dp(5))
+        if not self._write_field(cell, "giftRibbonPath", ribbon_path):
+            raise RuntimeError("ChatActionCell.giftRibbonPath недоступен")
+        if not self._write_field(cell, "giftRibbonText", ribbon_text):
+            raise RuntimeError("ChatActionCell.giftRibbonText недоступен")
+        if not self._write_field(cell, "giftRibbonPaintEffect", ribbon_effect):
+            raise RuntimeError("ChatActionCell.giftRibbonPaintEffect недоступен")
+
+        self._replace_chat_gift_price(cell, action, decoration)
+        cell.invalidate()
+
+    def _restore_chat_decoration(self, decoration):
+        cell = decoration.get("cell")
+        if cell is None:
+            return
+        self._write_field(cell, "giftRibbonText", decoration.get("ribbon_text"))
+        self._write_field(cell, "giftRibbonPath", decoration.get("ribbon_path"))
+        self._write_field(cell, "giftRibbonPaintEffect", decoration.get("ribbon_effect"))
+        gift_text = decoration.get("layout")
+        original_text = decoration.get("original_text")
+        if gift_text is not None and original_text is not None:
+            try:
+                gift_text.setText(
+                    original_text,
+                    self._read_field(gift_text, "paint"),
+                    int(self._read_field(gift_text, "width")),
+                )
+            except Exception:
+                pass
+        try:
+            cell.invalidate()
+        except Exception:
+            pass
+
     def _after_chat_action(self, param):
         self._chat_action_calls += 1
         try:
@@ -734,12 +855,15 @@ class WinterBearSkinPlugin(BasePlugin):
             owner = self._read_field(message, "messageOwner")
             action = self._read_field(owner, "action")
             gift = self._read_field(action, "gift")
+            key = self._identity(cell)
 
             if self._gift_id(gift) != BEAR_GIFT_ID:
                 with self._lock:
-                    self._states.pop(self._identity(cell), None)
+                    self._states.pop(key, None)
+                self._chat_decorations.pop(key, None)
                 return
 
+            self._apply_chat_rare_badge(cell, message, action)
             receiver = cell.getPhotoImage()
             if receiver is None:
                 return
@@ -863,6 +987,7 @@ class WinterBearSkinPlugin(BasePlugin):
             sheet = param.thisObject
             gift = self._read_field(sheet, "starGift")
             if self._gift_id(gift) != BEAR_GIFT_ID:
+                self._send_buttons.pop(self._identity(sheet), None)
                 return
 
             button = self._read_field(sheet, "button")
@@ -872,7 +997,7 @@ class WinterBearSkinPlugin(BasePlugin):
             if sheet_key not in self._send_buttons:
                 self._send_buttons[sheet_key] = (
                     button,
-                    button.getContentDescription(),
+                    button.getText(),
                 )
 
             self_flag = bool(self._read_field(sheet, "self", False))
@@ -1023,6 +1148,20 @@ class WinterBearSkinPlugin(BasePlugin):
             self._states.clear()
         for state in states:
             self._restore_state(state)
+
+        for cell in list(self._rare_cells.values()):
+            try:
+                if int(cell.getGiftId()) == BEAR_GIFT_ID:
+                    ribbon = self._read_field(cell, "ribbon")
+                    if ribbon is not None:
+                        ribbon.setVisibility(8)
+            except Exception:
+                pass
+        self._rare_cells.clear()
+
+        for decoration in list(self._chat_decorations.values()):
+            self._restore_chat_decoration(decoration)
+        self._chat_decorations.clear()
 
         for price_view, original_text in list(self._price_cells.values()):
             try:
