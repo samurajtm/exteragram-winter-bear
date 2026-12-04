@@ -1,0 +1,61 @@
+{
+  "collection": "Astral Relics",
+  "status": "original_local_concept",
+  "note": "These are original local artwork concepts, not Telegram-issued collectibles or TON NFTs.",
+  "collectible_traits": {
+    "model": [
+      "Astral Reliquary",
+      "Aurora Hourglass",
+      "Nebula Key"
+    ],
+    "backdrop": [
+      "Midnight Glass",
+      "Aurora Veil",
+      "Royal Nebula"
+    ],
+    "symbol": [
+      "North Star",
+      "Prism",
+      "Comet"
+    ],
+    "serial_number": {
+      "format": "#0001",
+      "assigned": "at minting/integration time"
+    }
+  },
+  "items": [
+    {
+      "id": "astral-reliquary",
+      "name": "Astral Reliquary",
+      "asset": "astral-reliquary.svg",
+      "model": "Astral Reliquary",
+      "backdrop": "Midnight Glass",
+      "symbol": "North Star",
+      "rarity": "Rare"
+    },
+    {
+      "id": "aurora-hourglass",
+      "name": "Aurora Hourglass",
+      "asset": "aurora-hourglass.svg",
+      "model": "Aurora Hourglass",
+      "backdrop": "Aurora Veil",
+      "symbol": "Prism",
+      "rarity": "Epic"
+    },
+    {
+      "id": "nebula-key",
+      "name": "Nebula Key",
+      "asset": "nebula-key.svg",
+      "model": "Nebula Key",
+      "backdrop": "Royal Nebula",
+      "symbol": "Comet",
+      "rarity": "Uncommon"
+    }
+  ],
+  "integration": {
+    "local_plugin_preview": true,
+    "telegram_catalog_injection": false,
+    "blockchain_minting": false,
+    "ownership_transfer": false
+  }
+}
