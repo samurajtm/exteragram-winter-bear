@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Отдельные анимированные скины мишки, редкая лента в карточках и локальная цена 50 ⭐."
 __author__ = "samurajtm"
-__version__ = "2.17.0"
+__version__ = "2.18.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -55,6 +55,14 @@ class _AfterHook(MethodHook):
         self.callback(param)
 
 
+class _BeforeHook(MethodHook):
+    def __init__(self, callback):
+        self.callback = callback
+
+    def before_hooked_method(self, param):
+        self.callback(param)
+
+
 class WinterBearSkinPlugin(BasePlugin):
     def on_plugin_load(self):
         self._states = {}
@@ -80,6 +88,8 @@ class WinterBearSkinPlugin(BasePlugin):
         self._chat_action_hooks = 0
         self._star_top_view_hooks = 0
         self._send_sheet_hooks = 0
+        self._chat_action_draw_hooks = 0
+        self._chat_action_draw_calls = 0
         self._gift_cell_calls = 0
         self._chat_action_calls = 0
         self._star_top_view_calls = 0
@@ -120,6 +130,14 @@ class WinterBearSkinPlugin(BasePlugin):
             self._after_send_button,
             "_send_sheet_hooks",
         )
+        # Telegram rebuilds ChatActionCell gift text/ribbon after setMessageObject().
+        # Re-apply immediately before drawing so the custom ribbon survives layout rebuilds.
+        self._install_before_hook(
+            "org.telegram.ui.Cells.ChatActionCell",
+            "onDraw",
+            self._before_chat_action_draw,
+            "_chat_action_draw_hooks",
+        )
 
         self._diagnostic_stage = "Хуки установлены"
         self._last_event = (
@@ -143,6 +161,18 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = f"Установка {method_name}"
             self._record_error(e)
             self.logger.exception(f"Winter Bear: hook installation failed: {class_name}.{method_name}")
+
+    def _install_before_hook(self, class_name, method_name, callback, counter_name):
+        try:
+            cls = find_class(class_name)
+            if cls is None:
+                return
+            hooks = self.hook_all_methods(cls, method_name, _BeforeHook(callback))
+            setattr(self, counter_name, len(hooks or []))
+        except Exception as e:
+            self._diagnostic_stage = f"Установка before {method_name}"
+            self._record_error(e)
+            self.logger.exception(f"Winter Bear: before-hook installation failed: {class_name}.{method_name}")
 
     def _record_error(self, error):
         self._last_error = f"{type(error).__name__}: {str(error).replace(chr(10), ' ')}"[:160]
@@ -242,10 +272,16 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             self._diagnostic_stage = "Загрузка исходной TGS-анимации"
             def load_tgs(url, label):
-                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.17.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.18.0"})
                 with urllib.request.urlopen(request, timeout=30) as response:
                     encoded = response.read(900000)
-                raw = base64.b64decode(encoded.strip(), validate=True)
+                # The original asset is line-wrapped Base64; validate=True rejects CR/LF.
+                # Remove ASCII whitespace, and accept a standard data-URI wrapper if present.
+                encoded = encoded.strip()
+                if encoded.startswith(b"data:") and b"," in encoded:
+                    encoded = encoded.split(b",", 1)[1]
+                encoded = re.sub(rb"\s+", b"", encoded)
+                raw = base64.b64decode(encoded, validate=True)
                 if len(raw) < 1000 or raw[:2] != b"\x1f\x8b":
                     raise ValueError(f"{label}: ресурс не является gzip/TGS")
                 parsed = json.loads(gzip.decompress(raw).decode("utf-8"))
@@ -816,6 +852,8 @@ class WinterBearSkinPlugin(BasePlugin):
         message_id = self._identity(message)
         decoration = self._chat_decorations.get(key)
         if decoration is None or decoration.get("message_id") != message_id:
+            if decoration is not None:
+                self._restore_chat_decoration(decoration)
             gift_text = self._read_field(cell, "giftPremiumText")
             static_layout = self._read_field(gift_text, "layout")
             decoration = {
@@ -830,23 +868,54 @@ class WinterBearSkinPlugin(BasePlugin):
             }
             self._chat_decorations[key] = decoration
 
+        # Cache the Java drawing objects. onDraw() may run many times per second.
         Path = jclass("android.graphics.Path")
         RibbonDrawable = jclass("org.telegram.ui.Gifts.GiftSheet$RibbonDrawable")
         AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
         Text = jclass("org.telegram.ui.Components.Text")
         CornerPathEffect = jclass("android.graphics.CornerPathEffect")
-        ribbon_path = Path()
-        RibbonDrawable.fillRibbonPath(ribbon_path, 1.35, False)
-        ribbon_text = Text("Редкий", 10, AndroidUtilities.bold())
-        ribbon_effect = CornerPathEffect(AndroidUtilities.dp(5))
-        if not self._write_field(cell, "giftRibbonPath", ribbon_path):
-            raise RuntimeError("ChatActionCell.giftRibbonPath недоступен")
-        if not self._write_field(cell, "giftRibbonText", ribbon_text):
-            raise RuntimeError("ChatActionCell.giftRibbonText недоступен")
-        if not self._write_field(cell, "giftRibbonPaintEffect", ribbon_effect):
-            raise RuntimeError("ChatActionCell.giftRibbonPaintEffect недоступен")
+        if decoration.get("forced_path") is None:
+            ribbon_path = Path()
+            RibbonDrawable.fillRibbonPath(ribbon_path, 1.35, False)
+            decoration["forced_path"] = ribbon_path
+            decoration["forced_text"] = Text("Редкий", 10, AndroidUtilities.bold())
+            decoration["forced_effect"] = CornerPathEffect(AndroidUtilities.dp(5))
 
-        cell.invalidate()
+        for field_name, object_key in (
+            ("giftRibbonPath", "forced_path"),
+            ("giftRibbonText", "forced_text"),
+            ("giftRibbonPaintEffect", "forced_effect"),
+        ):
+            current = self._read_field(cell, field_name)
+            forced = decoration[object_key]
+            if current is None or self._identity(current) != self._identity(forced):
+                if not self._write_field(cell, field_name, forced):
+                    raise RuntimeError(f"ChatActionCell.{field_name} недоступен")
+
+        try:
+            cell.invalidate()
+        except Exception:
+            pass
+
+    def _before_chat_action_draw(self, param):
+        self._chat_action_draw_calls += 1
+        try:
+            cell = param.thisObject
+            message = self._read_field(cell, "currentMessageObject")
+            owner = self._read_field(message, "messageOwner")
+            action = self._read_field(owner, "action")
+            gift = self._read_field(action, "gift")
+            key = self._identity(cell)
+            if self._gift_id(gift) != BEAR_GIFT_ID:
+                previous = self._chat_decorations.pop(key, None)
+                if previous is not None:
+                    self._restore_chat_decoration(previous)
+                return
+            self._apply_chat_rare_badge(cell, message, action)
+        except Exception as e:
+            self._diagnostic_stage = "Лента «Редкий» перед отрисовкой сообщения"
+            self._record_error(e)
+            self.logger.exception("Could not enforce rare ribbon immediately before ChatActionCell drawing")
 
     def _restore_chat_decoration(self, decoration):
         cell = decoration.get("cell")
@@ -917,7 +986,9 @@ class WinterBearSkinPlugin(BasePlugin):
             if self._gift_id(gift) != BEAR_GIFT_ID:
                 with self._lock:
                     self._states.pop(key, None)
-                self._chat_decorations.pop(key, None)
+                previous = self._chat_decorations.pop(key, None)
+                if previous is not None:
+                    self._restore_chat_decoration(previous)
                 return
 
             try:
@@ -1200,6 +1271,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Событие: {self._last_event}\n"
             f"GiftCell hooks/calls: {self._gift_cell_hooks}/{self._gift_cell_calls}\n"
             f"ChatActionCell hooks/calls: {self._chat_action_hooks}/{self._chat_action_calls}\n"
+            f"ChatActionCell onDraw hooks/calls: {self._chat_action_draw_hooks}/{self._chat_action_draw_calls}\n"
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
             f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
