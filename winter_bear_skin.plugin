@@ -757,7 +757,9 @@ class WinterBearSkinPlugin(BasePlugin):
         if ribbon is None:
             raise RuntimeError("GiftCell.ribbon не найден")
 
-        if key not in self._rare_cells:
+        # setStarsGift() may recycle the same GiftCell for a different gift.
+        # Refresh the snapshot whenever Telegram has just restored its own ribbon text.
+        if key not in self._rare_cells or str(ribbon.getText()) != "Редкий":
             drawable = self._read_field(ribbon, "drawable")
             paint = self._read_field(drawable, "paint")
             stroke_paint = self._read_field(drawable, "strokePaint")
