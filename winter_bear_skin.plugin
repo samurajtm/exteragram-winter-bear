@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Переключаемые скины Telegram-мишки: новогодний костюм поверх исходной анимации, сохранённый зимний вариант и оригинал."
+__description__ = "Отдельные анимированные скины мишки, редкая лента в карточках и локальная цена 50 ⭐."
 __author__ = "samurajtm"
-__version__ = "2.16.0"
+__version__ = "2.17.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -19,6 +19,7 @@ import math
 import gzip
 import json
 import os
+import re
 import threading
 import traceback
 import urllib.request
@@ -28,15 +29,21 @@ DISPLAY_PRICE_STARS = 50
 ORIGINAL_BEAR_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/original_bear_5170233102089322756.tgs.b64"
 LEGACY_WINTER_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
 SKIN_FILES = {
-    "new_year": "telegram_bear_new_year_outfit_2_16.tgs",
-    "winter": "telegram_bear_winter_bell_2_16.tgs",
+    "new_year": "telegram_bear_new_year_outfit_2_17.tgs",
+    "winter": "telegram_bear_winter_bell_2_17.tgs",
+    "greenwich_moss": "telegram_bear_greenwich_moss_2_17.tgs",
+    "greenwich_emerald": "telegram_bear_greenwich_emerald_2_17.tgs",
+    "greenwich_moon": "telegram_bear_greenwich_moon_2_17.tgs",
 }
 SKIN_CHOICES = (
     "Новогодний костюм",
     "Зимний мишка с бубенчиком",
+    "Гринвич · Лесной",
+    "Гринвич · Изумрудный",
+    "Гринвич · Лунный",
     "Обычный мишка",
 )
-SKIN_KEYS = ("new_year", "winter", "original")
+SKIN_KEYS = ("new_year", "winter", "greenwich_moss", "greenwich_emerald", "greenwich_moon", "original")
 
 
 class _AfterHook(MethodHook):
@@ -52,6 +59,8 @@ class WinterBearSkinPlugin(BasePlugin):
         self._states = {}
         self._price_cells = {}
         self._send_buttons = {}
+        self._rare_cells = {}
+        self._chat_decorations = {}
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
         self._download_in_progress = False
@@ -62,7 +71,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._selected_skin = int(self.get_setting("selected_skin", 0) or 0)
         except Exception:
             self._selected_skin = 0
-        if self._selected_skin not in (0, 1, 2):
+        if self._selected_skin < 0 or self._selected_skin >= len(SKIN_KEYS):
             self._selected_skin = 0
 
         self._gift_cell_hooks = 0
@@ -220,6 +229,9 @@ class WinterBearSkinPlugin(BasePlugin):
             variants = {
                 "new_year": self._make_new_year_outfit(copy.deepcopy(original_source)),
                 "winter": self._reshape_winter_bell(copy.deepcopy(winter_source)),
+                "greenwich_moss": self._make_greenwich(copy.deepcopy(original_source), "moss"),
+                "greenwich_emerald": self._make_greenwich(copy.deepcopy(original_source), "emerald"),
+                "greenwich_moon": self._make_greenwich(copy.deepcopy(original_source), "moon"),
             }
             paths = {}
             for skin_key, composition in variants.items():
@@ -241,7 +253,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._download_count += len(paths)
             self._download_failed = False
             self._diagnostic_stage = "Варианты TGS-композиции подготовлены"
-            self._last_event = "Готовы новогодний костюм и сохранённый зимний скин с бубенчиком"
+            self._last_event = "Подготовлены 5 отдельных TGS-скинов: Новый год, зима и 3 Гринвича"
             run_on_ui_thread(self._apply_pending)
         except Exception as e:
             self._download_failed = True
@@ -466,7 +478,7 @@ class WinterBearSkinPlugin(BasePlugin):
 
         self._diagnostic_stage = "Подготовка выбранного скина мишки"
         self._last_event = "Мишка обнаружен · проверяю выбранный вариант"
-        if self._selected_skin != 2:
+        if SKIN_KEYS[self._selected_skin] != "original":
             ready = self._ensure_asset(view.getContext())
             if ready:
                 self._apply_pending()
@@ -729,12 +741,12 @@ class WinterBearSkinPlugin(BasePlugin):
             selected = int(new_index)
         except Exception:
             selected = 0
-        if selected not in (0, 1, 2):
+        if selected < 0 or selected >= len(SKIN_KEYS):
             selected = 0
         self._selected_skin = selected
         self.set_setting("selected_skin", selected)
         self._last_event = f"Выбран скин: {SKIN_CHOICES[selected]}"
-        if selected != 2:
+        if SKIN_KEYS[selected] != "original":
             with self._lock:
                 states = list(self._states.values())
             if states:
@@ -765,7 +777,7 @@ class WinterBearSkinPlugin(BasePlugin):
             ),
             Text(
                 text="Скины сохраняются отдельно",
-                subtext="Новогодний костюм, прежний зимний вариант и оригинальный мишка не заменяют друг друга.",
+                subtext="У каждого варианта собственный TGS-файл: Новый год, зима, 3 варианта Гринвича и оригинал.",
             ),
             Header(text="Диагностика"),
             Text(text="Этап", subtext=self._diagnostic_stage[:90]),
