@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Переключаемые скины Telegram-мишки: новогодний костюм поверх исходной анимации, сохранённый зимний вариант и оригинал."
 __author__ = "samurajtm"
-__version__ = "2.15.0"
+__version__ = "2.16.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -25,10 +25,11 @@ import urllib.request
 
 BEAR_GIFT_ID = 5170233102089322756
 DISPLAY_PRICE_STARS = 50
-SKIN_ASSET_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
+ORIGINAL_BEAR_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/original_bear_5170233102089322756.tgs.b64"
+LEGACY_WINTER_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
 SKIN_FILES = {
-    "new_year": "winter_bear_new_year_outfit_2_15.tgs",
-    "winter": "winter_bear_skin_2_14.tgs",
+    "new_year": "telegram_bear_new_year_outfit_2_16.tgs",
+    "winter": "telegram_bear_winter_bell_2_16.tgs",
 }
 SKIN_CHOICES = (
     "Новогодний костюм",
@@ -202,29 +203,23 @@ class WinterBearSkinPlugin(BasePlugin):
         temp_paths = []
         try:
             self._diagnostic_stage = "Загрузка исходной TGS-анимации"
-            request = urllib.request.Request(
-                SKIN_ASSET_URL,
-                headers={"User-Agent": "ExteraGram-Winter-Bear/2.15.0"},
-            )
-            with urllib.request.urlopen(request, timeout=30) as response:
-                encoded = response.read(900000)
-            raw = base64.b64decode(encoded.strip(), validate=True)
-            if len(raw) < 1000 or raw[:2] != b"\x1f\x8b":
-                raise ValueError("Скачанный ресурс не является gzip/TGS")
-            source = json.loads(gzip.decompress(raw).decode("utf-8"))
-            if (
-                source.get("w") != 512
-                or source.get("h") != 512
-                or source.get("fr") != 60
-                or source.get("op") != 180
-            ):
-                raise ValueError("Неожиданные параметры TGS-композиции")
+            def load_tgs(url, label):
+                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.16.0"})
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    encoded = response.read(900000)
+                raw = base64.b64decode(encoded.strip(), validate=True)
+                if len(raw) < 1000 or raw[:2] != b"\\x1f\\x8b":
+                    raise ValueError(f"{label}: ресурс не является gzip/TGS")
+                parsed = json.loads(gzip.decompress(raw).decode("utf-8"))
+                if (parsed.get("w"), parsed.get("h"), parsed.get("fr"), parsed.get("op")) != (512, 512, 60, 180):
+                    raise ValueError(f"{label}: неожиданные параметры TGS")
+                return parsed
 
-            # Каждый вариант собирается из собственной копии исходника.
-            # Новый костюм не перезаписывает зимний скин 2.14.0.
+            original_source = load_tgs(ORIGINAL_BEAR_URL, "Оригинальный мишка")
+            winter_source = load_tgs(LEGACY_WINTER_URL, "Зимний мишка")
             variants = {
-                "new_year": self._make_new_year_outfit(copy.deepcopy(source)),
-                "winter": self._reshape_winter_bell(copy.deepcopy(source)),
+                "new_year": self._make_new_year_outfit(copy.deepcopy(original_source)),
+                "winter": self._reshape_winter_bell(copy.deepcopy(winter_source)),
             }
             paths = {}
             for skin_key, composition in variants.items():
@@ -374,156 +369,65 @@ class WinterBearSkinPlugin(BasePlugin):
             raise ValueError("Не удалось создать форму золотого бубенчика")
         return composition
     def _make_new_year_outfit(self, composition):
-        """Dress the original animated bear in a red holiday sweater."""
+        """Add a holiday sweater as a real Lottie layer parented to the animated torso."""
         layers = composition.get("layers", [])
-        sweater = next((layer for layer in layers if layer.get("nm") == "Winter Scarf"), None)
-        if sweater is None:
-            raise ValueError("Не найден исходный слой Winter Scarf для новогодней одежды")
-
-        # Reuse the body's existing clothing layer and its exact z-order.
-        # The bear's original animated hands remain in front of the sweater.
-        remove_names = {
-            "Floating Snowflake 1", "Floating Snowflake 2",
-            "Floating Snowflake 3", "Floating Snowflake 4",
-            "Winter Santa Cap", "Winter Rosy Cheeks", "Winter Scarf Tail",
-        }
-        composition["layers"] = [
-            layer for layer in layers
-            if layer is sweater or layer.get("nm") not in remove_names
-        ]
-        sweater["nm"] = "New Year Sweater"
+        body = next((layer for layer in layers if layer.get("nm") == "Body"), None)
+        if body is None or body.get("ind") is None:
+            raise ValueError("В исходной анимации не найден слой Body")
+        if not any(layer.get("nm") == "Hand R 2" for layer in layers):
+            raise ValueError("В исходной анимации не найден слой передней лапы Hand R 2")
 
         def path(name, vertices, closed=True, tension=0.13):
-            count = len(vertices)
-            incoming, outgoing = [], []
+            count=len(vertices); incoming=[]; outgoing=[]
             for index, point in enumerate(vertices):
-                previous = vertices[index - 1] if index > 0 else (vertices[-1] if closed else point)
-                following = vertices[index + 1] if index < count - 1 else (vertices[0] if closed else point)
-                incoming.append([
-                    (previous[0] - following[0]) * tension,
-                    (previous[1] - following[1]) * tension,
-                ] if closed or index > 0 else [0, 0])
-                outgoing.append([
-                    (following[0] - previous[0]) * tension,
-                    (following[1] - previous[1]) * tension,
-                ] if closed or index < count - 1 else [0, 0])
-            return {
-                "ty": "sh",
-                "nm": name,
-                "ks": {"a": 0, "k": {"i": incoming, "o": outgoing, "v": vertices, "c": closed}},
-            }
+                previous=vertices[index-1] if index>0 else (vertices[-1] if closed else point)
+                following=vertices[index+1] if index<count-1 else (vertices[0] if closed else point)
+                incoming.append([(previous[0]-following[0])*tension,(previous[1]-following[1])*tension] if closed or index>0 else [0,0])
+                outgoing.append([(following[0]-previous[0])*tension,(following[1]-previous[1])*tension] if closed or index<count-1 else [0,0])
+            return {"ty":"sh","nm":name,"ks":{"a":0,"k":{"i":incoming,"o":outgoing,"v":vertices,"c":closed}}}
 
-        def make_group(name, vertices, fill=None, stroke=None, width=2.0, closed=True, opacity=100):
-            items = [path(name + " path", vertices, closed)]
+        def group(name, vertices, fill=None, stroke=None, width=2.0, closed=True):
+            items=[path(name+" path",vertices,closed)]
             if fill is not None:
-                items.append({
-                    "ty": "fl", "nm": name + " fill",
-                    "c": {"a": 0, "k": fill}, "o": {"a": 0, "k": opacity},
-                })
+                items.append({"ty":"fl","nm":name+" fill","c":{"a":0,"k":fill},"o":{"a":0,"k":100}})
             if stroke is not None:
-                items.append({
-                    "ty": "st", "nm": name + " outline",
-                    "c": {"a": 0, "k": stroke}, "o": {"a": 0, "k": 100},
-                    "w": {"a": 0, "k": width}, "lc": 2, "lj": 2,
-                })
-            items.append({"ty": "tr", "nm": "Transform", "o": {"a": 0, "k": 100}})
-            return {"ty": "gr", "nm": name, "it": items}
+                items.append({"ty":"st","nm":name+" outline","c":{"a":0,"k":stroke[0]},"o":{"a":0,"k":100},"w":{"a":0,"k":stroke[1] if len(stroke)>1 else width},"lc":2,"lj":2})
+            items.append({"ty":"tr","nm":"Transform","o":{"a":0,"k":100}})
+            return {"ty":"gr","nm":name,"it":items}
 
-        red = [0.78, 0.025, 0.075, 1]
-        red_light = [0.94, 0.055, 0.11, 1]
-        red_dark = [0.32, 0.008, 0.035, 1]
-        fur = [0.96, 0.98, 1.0, 1]
-        fur_shadow = [0.62, 0.74, 0.84, 1]
-        gold = [1.0, 0.70, 0.18, 1]
-        groups = [
-            make_group(
-                "Left sweater sleeve",
-                [[-38,-22],[-53,-19],[-68,-8],[-73,10],[-67,29],[-56,41],[-47,32],[-42,12]],
-                red, red_dark, 2.7,
-            ),
-            make_group(
-                "Right sweater sleeve",
-                [[38,-22],[53,-19],[68,-8],[73,10],[67,29],[56,41],[47,32],[42,12]],
-                red, red_dark, 2.7,
-            ),
-            make_group(
-                "Holiday sweater body",
-                [[-48,-25],[-34,-34],[-18,-31],[0,-23],[18,-31],[34,-34],[48,-25],
-                 [55,-5],[51,24],[46,68],[37,101],[25,111],[-25,111],[-37,101],
-                 [-46,68],[-51,24],[-55,-5]],
-                red_light, red_dark, 3.0,
-            ),
-            make_group(
-                "Sweater left knit shadow",
-                [[-39,-17],[-31,-23],[-27,82],[-31,96],[-39,88]],
-                red, None,
-            ),
-            make_group(
-                "Sweater right knit shadow",
-                [[39,-17],[31,-23],[27,82],[31,96],[39,88]],
-                red, None,
-            ),
-            make_group(
-                "White fur collar",
-                [[-39,-27],[-27,-40],[-14,-35],[0,-27],[14,-35],[27,-40],[39,-27],
-                 [27,-9],[0,-2],[-27,-9]],
-                fur, fur_shadow, 2.0,
-            ),
-            make_group(
-                "White fur hem",
-                [[-38,91],[-26,95],[-13,93],[0,96],[13,93],[26,95],[38,91],
-                 [34,107],[20,112],[0,109],[-20,112],[-34,107]],
-                fur, fur_shadow, 1.8,
-            ),
-            make_group(
-                "Left fur cuff",
-                [[-71,20],[-64,25],[-54,21],[-50,34],[-59,42],[-69,35]],
-                fur, fur_shadow, 1.6,
-            ),
-            make_group(
-                "Right fur cuff",
-                [[71,20],[64,25],[54,21],[50,34],[59,42],[69,35]],
-                fur, fur_shadow, 1.6,
-            ),
-            make_group(
-                "Sweater front placket",
-                [[-5,-8],[5,-8],[5,94],[-5,94]],
-                [0.58,0.015,0.055,1], None,
-            ),
-            make_group(
-                "Sweater front seam",
-                [[0,-3],[0,91]],
-                None, fur_shadow, 2.0, False, 85,
-            ),
+        red=[0.72,0.018,0.055,1]; red_light=[0.88,0.035,0.075,1]
+        dark=[0.25,0.008,0.025,1]; fur=[0.96,0.98,1,1]
+        fur_edge=[0.55,0.68,0.78,1]; gold=[1,0.68,0.12,1]
+        shapes=[
+            group("Holiday sweater sleeves",[[-42,-22],[-56,-17],[-68,-4],[-69,14],[-60,29],[-48,33],[-41,18]],red,dark),
+            group("Holiday sweater torso",[[-48,-26],[-33,-35],[-17,-31],[0,-24],[17,-31],[33,-35],[48,-26],[53,-5],[49,28],[43,70],[34,99],[23,108],[-23,108],[-34,99],[-43,70],[-49,28],[-53,-5]],red_light,dark),
+            group("Sweater side panels",[[-39,-15],[-31,-22],[-28,82],[-33,96],[-40,85]],red),
+            group("White collar",[[-38,-27],[-27,-39],[-14,-34],[0,-26],[14,-34],[27,-39],[38,-27],[27,-10],[0,-3],[-27,-10]],fur,fur_edge),
+            group("White hem",[[-38,88],[-25,94],[-12,91],[0,95],[12,91],[25,94],[38,88],[34,104],[18,109],[0,106],[-18,109],[-34,104]],fur,fur_edge),
+            group("Left cuff",[[-67,14],[-60,22],[-49,18],[-44,30],[-55,37],[-66,29]],fur,fur_edge),
+            group("Right cuff",[[67,14],[60,22],[49,18],[44,30],[55,37],[66,29]],fur,fur_edge),
+            group("Front zipper",[[-3,-5],[3,-5],[3,91],[-3,91]],[0.42,0.008,0.035,1]),
+            group("Zipper stitching",[[0,-3],[0,89]],None,([1,0.78,0.3,1],1.7),closed=False),
         ]
+        for y in (22,49,76):
+            points=[[3.2*math.cos(step*math.pi/4),y+3.2*math.sin(step*math.pi/4)] for step in range(8)]
+            shapes.append(group("Gold button",points,gold,([0.38,0.16,0.02,1],1.2)))
 
-        def add_button(cx, cy, radius, name):
-            points = []
-            for step in range(8):
-                angle = step * math.pi / 4.0
-                points.append([cx + radius * math.cos(angle), cy + radius * math.sin(angle)])
-            return make_group(name, points, gold, [0.45,0.20,0.025,1], 1.2)
-
-        groups.extend([
-            add_button(0, 22, 3.3, "Top gold button"),
-            add_button(0, 49, 3.3, "Middle gold button"),
-            add_button(0, 76, 3.3, "Lower gold button"),
-            make_group(
-                "Left chest snowflake stitching",
-                [[-25,12],[-25,29],[-33,20],[-17,20],[-31,28],[-19,12]],
-                None, fur, 2.0, False,
-            ),
-            make_group(
-                "Right chest snowflake stitching",
-                [[25,12],[25,29],[17,20],[33,20],[19,28],[31,12]],
-                None, fur, 2.0, False,
-            ),
-        ])
-        sweater["shapes"] = groups
-        if sweater.get("parent") != 12:
-            raise ValueError("Слой одежды потерял привязку к корпусу Body")
-        if not any(layer.get("nm") == "Hand R 2" for layer in composition["layers"]):
-            raise ValueError("Не найден передний слой руки для корректного перекрытия одежды")
+        clothing={
+            "ddd":0,"ind":max(int(x.get("ind",0)) for x in layers)+1,
+            "ty":4,"nm":"Animated New Year Sweater","parent":int(body["ind"]),
+            "sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},
+                "p":{"a":0,"k":[0,0,0]},"a":{"a":0,"k":[0,0,0]},
+                "s":{"a":0,"k":[100,100,100]}},
+            "ao":0,"shapes":shapes,"ip":composition.get("ip",0),
+            "op":composition.get("op",180),"st":0,"bm":0
+        }
+        # The parent transform makes the sweater follow Body's animation.
+        # Original hand layers remain intact and animate independently above it.
+        layers.insert(layers.index(body),clothing)
+        composition["layers"]=layers
+        if clothing["parent"] != body["ind"] or not clothing["shapes"]:
+            raise ValueError("Не удалось привязать новогодний костюм к анимации корпуса")
         return composition
 
     def _receiver_state(self, view, receiver, kind, parent, image_view=None):
