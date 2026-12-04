@@ -31,20 +31,20 @@ LEGACY_WINTER_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-wint
 SKIN_FILES = {
     "new_year": "telegram_bear_new_year_outfit_2_17.tgs",
     "winter": "telegram_bear_winter_bell_2_17.tgs",
-    "greenwich_moss": "telegram_bear_greenwich_moss_2_17.tgs",
+    "greenwich_classic": "telegram_bear_greenwich_classic_2_17.tgs",
     "greenwich_emerald": "telegram_bear_greenwich_emerald_2_17.tgs",
-    "greenwich_moon": "telegram_bear_greenwich_moon_2_17.tgs",
+    "greenwich_lime": "telegram_bear_greenwich_lime_2_17.tgs",
 }
 SKIN_CHOICES = (
     "Новогодний костюм",
     "Зимний мишка с бубенчиком",
     "Обычный мишка",
-    "Гринвич · Лесной",
+    "Гринвич · Классический",
     "Гринвич · Изумрудный",
-    "Гринвич · Лунный",
+    "Гринвич · Лаймовый",
 )
 # First three indices remain compatible with saved settings from plugin 2.16.0.
-SKIN_KEYS = ("new_year", "winter", "original", "greenwich_moss", "greenwich_emerald", "greenwich_moon")
+SKIN_KEYS = ("new_year", "winter", "original", "greenwich_classic", "greenwich_emerald", "greenwich_lime")
 
 
 class _AfterHook(MethodHook):
@@ -258,9 +258,9 @@ class WinterBearSkinPlugin(BasePlugin):
             variants = {
                 "new_year": self._make_new_year_outfit(copy.deepcopy(original_source)),
                 "winter": self._reshape_winter_bell(copy.deepcopy(winter_source)),
-                "greenwich_moss": self._make_greenwich(copy.deepcopy(original_source), "moss"),
+                "greenwich_classic": self._make_greenwich(copy.deepcopy(original_source), "classic"),
                 "greenwich_emerald": self._make_greenwich(copy.deepcopy(original_source), "emerald"),
-                "greenwich_moon": self._make_greenwich(copy.deepcopy(original_source), "moon"),
+                "greenwich_lime": self._make_greenwich(copy.deepcopy(original_source), "lime"),
             }
             paths = {}
             for skin_key, composition in variants.items():
@@ -472,7 +472,7 @@ class WinterBearSkinPlugin(BasePlugin):
         return composition
 
     def _make_greenwich(self, composition, variant):
-        """Create a distinct green-wizard bear from a fresh copy of the original TGS."""
+        """Create a Greenwich peppermint bear from a fresh copy of the original TGS."""
         layers = composition.get("layers", [])
         body = next((layer for layer in layers if layer.get("nm") == "Body"), None)
         head = next((layer for layer in layers if layer.get("nm") == "Head"), None)
@@ -480,23 +480,23 @@ class WinterBearSkinPlugin(BasePlugin):
             raise ValueError("Для Гринвича нужны исходные слои Body и Head")
 
         palettes = {
-            "moss": {
-                "fur_dark": [0.075, 0.20, 0.105], "fur_mid": [0.20, 0.40, 0.19], "fur_light": [0.57, 0.72, 0.38],
-                "robe": [0.055, 0.19, 0.105], "robe_light": [0.23, 0.39, 0.17],
-                "hat": [0.09, 0.25, 0.14], "hat_light": [0.30, 0.48, 0.22],
-                "gold": [1.0, 0.70, 0.20], "eye": [0.98, 0.76, 0.24], "accent": [0.78, 0.88, 0.50],
+            "classic": {
+                "fur_dark": [0.018, 0.14, 0.025], "fur_mid": [0.035, 0.48, 0.075], "fur_light": [0.43, 0.86, 0.16],
+                "outline": [0.012, 0.20, 0.035], "badge": [0.025, 0.24, 0.045],
+                "swirl_a": [0.91, 0.96, 0.12], "swirl_b": [0.08, 0.66, 0.10],
+                "bow": [0.76, 0.91, 0.08], "bow_light": [1.0, 0.98, 0.47],
             },
             "emerald": {
-                "fur_dark": [0.018, 0.15, 0.085], "fur_mid": [0.035, 0.36, 0.20], "fur_light": [0.31, 0.65, 0.39],
-                "robe": [0.012, 0.12, 0.075], "robe_light": [0.035, 0.32, 0.18],
-                "hat": [0.025, 0.20, 0.13], "hat_light": [0.08, 0.43, 0.25],
-                "gold": [1.0, 0.76, 0.24], "eye": [0.42, 0.94, 0.69], "accent": [0.68, 0.96, 0.78],
+                "fur_dark": [0.005, 0.12, 0.045], "fur_mid": [0.018, 0.39, 0.14], "fur_light": [0.20, 0.72, 0.32],
+                "outline": [0.005, 0.16, 0.07], "badge": [0.015, 0.29, 0.11],
+                "swirl_a": [0.99, 0.88, 0.27], "swirl_b": [0.04, 0.75, 0.28],
+                "bow": [0.045, 0.60, 0.19], "bow_light": [0.79, 0.98, 0.56],
             },
-            "moon": {
-                "fur_dark": [0.045, 0.16, 0.20], "fur_mid": [0.10, 0.36, 0.43], "fur_light": [0.48, 0.73, 0.72],
-                "robe": [0.035, 0.13, 0.20], "robe_light": [0.10, 0.29, 0.38],
-                "hat": [0.055, 0.17, 0.29], "hat_light": [0.12, 0.34, 0.47],
-                "gold": [0.96, 0.78, 0.37], "eye": [0.78, 0.92, 0.97], "accent": [0.66, 0.83, 0.95],
+            "lime": {
+                "fur_dark": [0.10, 0.23, 0.008], "fur_mid": [0.40, 0.67, 0.025], "fur_light": [0.83, 0.95, 0.13],
+                "outline": [0.14, 0.27, 0.005], "badge": [0.08, 0.31, 0.012],
+                "swirl_a": [0.06, 0.43, 0.035], "swirl_b": [0.96, 0.99, 0.30],
+                "bow": [0.12, 0.46, 0.018], "bow_light": [1.0, 1.0, 0.62],
             },
         }
         palette = palettes.get(variant)
@@ -601,20 +601,43 @@ class WinterBearSkinPlugin(BasePlugin):
                 points.append([cx + math.cos(angle) * radius, cy + math.sin(angle) * radius])
             return points
 
+        def pinwheel_blade(cx, cy, radius, angle):
+            vertices = []
+            for t, offset in ((0.12, 0.10), (0.32, 0.16), (0.58, 0.21), (0.86, 0.23), (1.0, 0.15),
+                              (0.78, -0.02), (0.48, -0.10), (0.20, -0.08)):
+                theta = angle + offset + t * 0.22
+                r = radius * t
+                vertices.append([cx + math.cos(theta) * r, cy + math.sin(theta) * r])
+            return vertices
+
+        # A small Greenwich peppermint medallion and bow follow the animated torso.
+        # The original paws and arms remain on their own animated layers above it.
+        emblem_x, emblem_y, emblem_radius = 0, 38, 19
         body_shapes = [
-            group("Greenwich flowing robe", [
-                [-47, -25], [-34, -39], [-17, -33], [0, -25], [17, -33], [34, -39],
-                [47, -25], [54, 14], [48, 65], [36, 105], [22, 111], [0, 104],
-                [-22, 111], [-36, 105], [-48, 65], [-54, 14],
-            ], palette["robe"], (palette["fur_dark"], 2.8)),
-            group("Golden robe edging", [[-40, -21], [-46, 18], [-39, 67], [-29, 98]], None, (palette["gold"], 2.5), False),
-            group("Golden robe edging right", [[40, -21], [46, 18], [39, 67], [29, 98]], None, (palette["gold"], 2.5), False),
-            group("Robe center seam", [[0, -18], [0, 91]], None, (palette["accent"], 1.5), False),
-            ellipse_group("Robe star clasp", [0, -15], [8, 8], palette["gold"], (palette["fur_dark"], 1.2)),
+            ellipse_group("Greenwich candy medallion rim", [emblem_x, emblem_y], [42, 42], palette["outline"]),
+            ellipse_group("Greenwich candy medallion glass", [emblem_x, emblem_y], [37, 37], palette["badge"]),
         ]
-        cape_layer = {
+        for blade_index in range(5):
+            angle = -math.pi / 2 + blade_index * (2 * math.pi / 5)
+            blade_color = palette["swirl_a"] if blade_index % 2 == 0 else palette["swirl_b"]
+            body_shapes.append(group(
+                "Greenwich peppermint swirl blade " + str(blade_index + 1),
+                pinwheel_blade(emblem_x, emblem_y, emblem_radius, angle),
+                blade_color,
+                None,
+            ))
+        body_shapes.extend([
+            ellipse_group("Greenwich peppermint center", [emblem_x, emblem_y], [5, 5], palette["bow_light"]),
+            ellipse_group("Greenwich glass highlight", [-9, 29], [5, 2.5], [1.0, 1.0, 0.88]),
+            group("Greenwich bow left", [[-24, -20], [-39, -31], [-41, -11], [-28, -5], [-18, -15]], palette["bow"], (palette["outline"], 1.6)),
+            group("Greenwich bow right", [[24, -20], [39, -31], [41, -11], [28, -5], [18, -15]], palette["bow"], (palette["outline"], 1.6)),
+            ellipse_group("Greenwich bow knot", [0, -18], [11, 11], palette["bow_light"], (palette["outline"], 1.5)),
+            group("Greenwich bow shine left", [[-34, -25], [-26, -21], [-22, -15]], None, (palette["bow_light"], 1.2), False),
+            group("Greenwich bow shine right", [[34, -25], [26, -21], [22, -15]], None, (palette["bow_light"], 1.2), False),
+        ])
+        greenwich_layer = {
             "ddd": 0, "ind": max(int(x.get("ind", 0)) for x in layers) + 1,
-            "ty": 4, "nm": "Greenwich Robe " + variant, "parent": int(body["ind"]),
+            "ty": 4, "nm": "Greenwich Peppermint Details " + variant, "parent": int(body["ind"]),
             "sr": 1, "ks": {"o": {"a": 0, "k": 100}, "r": {"a": 0, "k": 0},
                 "p": {"a": 0, "k": [0, 0, 0]}, "a": {"a": 0, "k": [0, 0, 0]},
                 "s": {"a": 0, "k": [100, 100, 100]}},
@@ -622,49 +645,15 @@ class WinterBearSkinPlugin(BasePlugin):
             "op": composition.get("op", 180), "st": 0, "bm": 0,
         }
 
-        hat_shapes = [
-            group("Pointed Greenwich wizard hat", [
-                [-42, -50], [-35, -62], [-20, -69], [-7, -75], [7, -103],
-                [13, -78], [29, -67], [40, -59], [44, -50],
-            ], palette["hat"], (palette["fur_dark"], 2.6)),
-            group("Wizard hat brim", [
-                [-46, -51], [-37, -57], [-19, -59], [0, -56], [20, -59],
-                [38, -57], [47, -51], [40, -44], [-39, -44],
-            ], palette["hat_light"], (palette["fur_dark"], 2.0)),
-            ellipse_group("Third eye dark rim", [0, -17], [19, 13], palette["fur_dark"]),
-            ellipse_group("Third eye golden sclera", [0, -17], [14, 9], palette["eye"]),
-            ellipse_group("Third eye pupil", [0, -17], [5, 7], [0.025, 0.035, 0.03]),
-            ellipse_group("Third eye glint", [-3, -20], [2.4, 2.4], [1.0, 1.0, 0.94]),
-        ]
-        if variant == "moon":
-            hat_shapes.append(group("Moon sigil", [
-                [20, -72], [24, -77], [32, -78], [27, -72], [24, -66], [20, -72],
-            ], palette["gold"], None))
-        elif variant == "emerald":
-            hat_shapes.append(group("Emerald star sigil", star_points(25, -72, 8, 3.5), palette["accent"], (palette["fur_dark"], 0.9)))
-        else:
-            hat_shapes.append(group("Forest star sigil", star_points(25, -72, 8, 3.5), palette["gold"], (palette["fur_dark"], 0.9)))
-
-        head_layer = {
-            "ddd": 0, "ind": cape_layer["ind"] + 1,
-            "ty": 4, "nm": "Greenwich Third Eye and Wizard Hat " + variant, "parent": int(head["ind"]),
-            "sr": 1, "ks": {"o": {"a": 0, "k": 100}, "r": {"a": 0, "k": 0},
-                "p": {"a": 0, "k": [0, 0, 0]}, "a": {"a": 0, "k": [0, 0, 0]},
-                "s": {"a": 0, "k": [100, 100, 100]}},
-            "ao": 0, "shapes": hat_shapes, "ip": composition.get("ip", 0),
-            "op": composition.get("op", 180), "st": 0, "bm": 0,
-        }
-
-        # Insert each accessory next to its own animated parent; the bear's
-        # original face, paws, and motion layers remain intact.
-        layers.insert(layers.index(body), cape_layer)
-        layers.insert(layers.index(head), head_layer)
+        # Insert the medallion immediately above its animated Body layer so
+        # it follows the torso, while the independent hand layers remain above it.
+        layers.insert(layers.index(body), greenwich_layer)
         composition["layers"] = layers
         composition["nm"] = "Greenwich " + variant
-        if cape_layer["parent"] != body["ind"] or head_layer["parent"] != head["ind"]:
-            raise ValueError("Слои Гринвича потеряли привязку к анимации корпуса/головы")
-        if cape_layer["ind"] == head_layer["ind"]:
-            raise ValueError("Коллизия индексов слоёв Гринвича")
+        if greenwich_layer["parent"] != body["ind"]:
+            raise ValueError("Слой Гринвича потерял привязку к анимации корпуса")
+        if greenwich_layer["ind"] in {int(x.get("ind", 0)) for x in layers if x is not greenwich_layer}:
+            raise ValueError("Коллизия индекса слоя Гринвича")
         return composition
 
     def _receiver_state(self, view, receiver, kind, parent, image_view=None):
