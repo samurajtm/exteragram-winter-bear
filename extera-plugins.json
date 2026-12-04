@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Новогодний костюм на чистой анимации оригинального Telegram-мишки; прежний зимний вариант и оригинал доступны отдельно.",
+      "description": "Скины Telegram-мишки: новогодний костюм, зимний вариант и три варианта Гринвича; локальная метка «Редкий» и отображение 50 ⭐ в карточках, подробностях, окне отправки и чате.",
       "author": "samurajtm",
-      "version": "2.16.0",
+      "version": "2.17.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "e6edf0d16a0ae03e63166cba84b41bf35b71757c20c88e0abffb313852465196",
-      "size": 37731,
-      "updated_at": "2026-12-04T13:45:00Z"
+      "sha256": "78bfc26db70cbeded80c31e34da6ca8ac1411e68e5ae95a3ae52c8e55dc7d592",
+      "size": 58685,
+      "updated_at": "2026-12-04T16:00:00Z"
     }
   ]
 }
