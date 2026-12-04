@@ -1315,6 +1315,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Событие: {self._last_event}\n"
             f"GiftCell hooks/calls: {self._gift_cell_hooks}/{self._gift_cell_calls}\n"
             f"ChatActionCell hooks/calls: {self._chat_action_hooks}/{self._chat_action_calls}\n"
+            f"ImageReceiver.setImageBitmap hooks/calls: {self._receiver_image_hooks}/{self._receiver_image_calls}\\n"
             f"ChatActionCell onDraw hooks/calls: {self._chat_action_draw_hooks}/{self._chat_action_draw_calls}\n"
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
