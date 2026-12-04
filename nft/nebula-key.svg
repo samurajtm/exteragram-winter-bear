@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+ <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff0bb"/><stop offset=".2" stop-color="#ffce70"/><stop offset=".48" stop-color="#a34c3b"/><stop offset=".7" stop-color="#f8b96d"/><stop offset="1" stop-color="#71324d"/></linearGradient>
+ <linearGradient id="gem" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".18" stop-color="#ffb5ec"/><stop offset=".5" stop-color="#a34bcb"/><stop offset=".8" stop-color="#482b9b"/><stop offset="1" stop-color="#e4a5ff"/></linearGradient>
+ <radialGradient id="shine" cx=".3" cy=".2" r=".8"><stop stop-color="#fff"/><stop offset=".3" stop-color="#ffe5ff"/><stop offset="1" stop-color="#8c3dba"/></radialGradient>
+ <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="12"/></filter>
+</defs>
+<ellipse cx="256" cy="420" rx="130" ry="22" fill="#271c4a" opacity=".24" filter="url(#shadow)"/>
+<path d="M170 220a86 86 0 1 1 81 86h-9l-23 23 22 22-25 25 22 22-39 39-66-66 39-39-22-22 25-25-22-22 18-18Z" fill="url(#metal)" stroke="#ffe8b5" stroke-width="9" stroke-linejoin="round"/>
+<circle cx="170" cy="220" r="58" fill="#5a2c72" stroke="url(#metal)" stroke-width="14"/>
+<circle cx="170" cy="220" r="42" fill="url(#gem)" stroke="#fff0d4" stroke-width="5"/>
+<path d="m170 181 14 25 29 14-29 14-14 25-14-25-29-14 29-14Z" fill="url(#shine)"/>
+<path d="M238 297 285 344 259 370 212 323Z" fill="url(#metal)" stroke="#ffe8b5" stroke-width="5"/>
+<path d="M263 321 302 360 278 384 239 345Z" fill="url(#metal)" stroke="#ffe8b5" stroke-width="5"/>
+<path d="m290 347 42 42-38 38-42-42Z" fill="url(#metal)" stroke="#ffe8b5" stroke-width="5"/>
+<path d="M129 180q20-25 43-21" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity=".8"/>
+<path d="m319 106 8 24 24 8-24 8-8 24-8-24-24-8 24-8Z" fill="#fff3c2"/>
+<path d="m390 205 6 18 18 6-18 6-6 18-6-18-18-6 18-6Z" fill="#e9b9ff"/>
+</svg>
