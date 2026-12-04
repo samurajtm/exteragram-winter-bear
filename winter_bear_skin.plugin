@@ -61,6 +61,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._price_cells = {}
         self._send_buttons = {}
         self._rare_cells = {}
+        self._rare_top_views = {}
         self._chat_decorations = {}
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
@@ -77,9 +78,11 @@ class WinterBearSkinPlugin(BasePlugin):
 
         self._gift_cell_hooks = 0
         self._chat_action_hooks = 0
+        self._star_top_view_hooks = 0
         self._send_sheet_hooks = 0
         self._gift_cell_calls = 0
         self._chat_action_calls = 0
+        self._star_top_view_calls = 0
         self._send_button_calls = 0
         self._bear_catalog = 0
         self._bear_messages = 0
@@ -106,6 +109,12 @@ class WinterBearSkinPlugin(BasePlugin):
             "_chat_action_hooks",
         )
         self._install_hook(
+            "org.telegram.ui.Stars.StarGiftSheet$TopView",
+            "setGift",
+            self._after_star_gift_top_view,
+            "_star_top_view_hooks",
+        )
+        self._install_hook(
             "org.telegram.ui.Gifts.SendGiftSheet",
             "setButtonText",
             self._after_send_button,
@@ -116,9 +125,10 @@ class WinterBearSkinPlugin(BasePlugin):
         self._last_event = (
             f"GiftCell={self._gift_cell_hooks}; "
             f"ChatActionCell={self._chat_action_hooks}; "
+            f"StarGiftSheet.TopView={self._star_top_view_hooks}; "
             f"SendGiftSheet={self._send_sheet_hooks}"
         )
-        if not (self._gift_cell_hooks and self._chat_action_hooks and self._send_sheet_hooks):
+        if not (self._gift_cell_hooks and self._chat_action_hooks and self._star_top_view_hooks and self._send_sheet_hooks):
             self._last_error = "Не все точки перехвата найдены"
             self._last_error_stage = self._diagnostic_stage
 
@@ -848,6 +858,39 @@ class WinterBearSkinPlugin(BasePlugin):
         except Exception:
             pass
 
+    def _after_star_gift_top_view(self, param):
+        self._star_top_view_calls += 1
+        try:
+            view = param.thisObject
+            gift = param.args[0] if param.args else None
+            key = self._identity(view)
+            if self._gift_id(gift) != BEAR_GIFT_ID:
+                previous = self._rare_top_views.pop(key, None)
+                if previous is not None:
+                    ribbon = self._read_field(view, "ribbon")
+                    if ribbon is not None and previous.get("text") is not None:
+                        ribbon.setText(previous["text"], True)
+                return
+
+            ribbon = self._read_field(view, "ribbon")
+            if ribbon is None:
+                raise RuntimeError("StarGiftSheet.TopView.ribbon не найден")
+            if key not in self._rare_top_views:
+                self._rare_top_views[key] = {
+                    "view": view,
+                    "text": ribbon.getText(),
+                    "visibility": int(ribbon.getVisibility()),
+                    "has_ribbon": bool(self._read_field(view, "hasRibbon", False)),
+                }
+            ribbon.setText("Редкий", True)
+            self._write_field(view, "hasRibbon", True)
+            ribbon.setVisibility(0)
+            ribbon.invalidate()
+        except Exception as e:
+            self._diagnostic_stage = "Лента в окне сведений о подарке"
+            self._record_error(e)
+            self.logger.exception("Could not mark the bear as rare in StarGiftSheet")
+
     def _after_chat_action(self, param):
         self._chat_action_calls += 1
         try:
@@ -1085,7 +1128,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
-            f"SendGiftSheet={self._send_sheet_hooks}"
+            f"StarGiftSheet.TopView={self._star_top_view_hooks}; SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
             Header(text="Внешний вид мишки"),
@@ -1129,6 +1172,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Событие: {self._last_event}\n"
             f"GiftCell hooks/calls: {self._gift_cell_hooks}/{self._gift_cell_calls}\n"
             f"ChatActionCell hooks/calls: {self._chat_action_hooks}/{self._chat_action_calls}\n"
+            f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
             f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
             f"Применено анимаций: {self._applied}; обновлений цены: {self._price_updates}\n"
@@ -1163,6 +1207,20 @@ class WinterBearSkinPlugin(BasePlugin):
         for decoration in list(self._chat_decorations.values()):
             self._restore_chat_decoration(decoration)
         self._chat_decorations.clear()
+
+        for decoration in list(self._rare_top_views.values()):
+            try:
+                view = decoration.get("view")
+                ribbon = self._read_field(view, "ribbon")
+                if ribbon is not None:
+                    original_text = decoration.get("text")
+                    if original_text is not None:
+                        ribbon.setText(original_text, True)
+                    ribbon.setVisibility(int(decoration.get("visibility", 8)))
+                self._write_field(view, "hasRibbon", bool(decoration.get("has_ribbon", False)))
+            except Exception:
+                pass
+        self._rare_top_views.clear()
 
         for price_view, original_text in list(self._price_cells.values()):
             try:
