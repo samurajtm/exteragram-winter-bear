@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Переключаемые скины Telegram-мишки: новогодний костюм поверх оригинальной анимации, сохранённый зимний вариант с бубенчиком и оригинальный мишка.",
+      "description": "Новогодний костюм на чистой анимации оригинального Telegram-мишки; прежний зимний вариант и оригинал доступны отдельно.",
       "author": "samurajtm",
-      "version": "2.15.0",
+      "version": "2.16.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "34ee48d13a865249b3db53cbe688630c2a52c374359a648e14e7f9330f766fcf",
-      "size": 39899,
-      "updated_at": "2026-12-03T23:45:49Z"
+      "sha256": "e6edf0d16a0ae03e63166cba84b41bf35b71757c20c88e0abffb313852465196",
+      "size": 37731,
+      "updated_at": "2026-12-04T13:45:00Z"
     }
   ]
 }
