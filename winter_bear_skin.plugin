@@ -128,7 +128,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"StarGiftSheet.TopView={self._star_top_view_hooks}; "
             f"SendGiftSheet={self._send_sheet_hooks}"
         )
-        if not (self._gift_cell_hooks and self._chat_action_hooks and self._star_top_view_hooks and self._send_sheet_hooks):
+        if not (self._gift_cell_hooks and self._chat_action_hooks and self._send_sheet_hooks):
             self._last_error = "Не все точки перехвата найдены"
             self._last_error_stage = self._diagnostic_stage
 
