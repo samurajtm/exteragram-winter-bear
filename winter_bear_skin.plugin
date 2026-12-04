@@ -753,7 +753,7 @@ class WinterBearSkinPlugin(BasePlugin):
         if ribbon is None:
             raise RuntimeError("GiftCell.ribbon не найден")
         ribbon.setVisibility(0)
-        cell.setRibbonColor(0xFF278A55)
+        cell.setRibbonColor(-14185899)
         cell.setRibbonText("Редкий")
         self._rare_cells[key] = cell
 
