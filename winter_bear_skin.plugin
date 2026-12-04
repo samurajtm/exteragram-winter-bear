@@ -729,7 +729,12 @@ class WinterBearSkinPlugin(BasePlugin):
                 self._rare_cells.pop(key, None)
                 return
 
-            self._apply_catalog_rare_badge(cell)
+            try:
+                self._apply_catalog_rare_badge(cell)
+            except Exception as badge_error:
+                self._diagnostic_stage = "Лента «Редкий» в каталоге"
+                self._record_error(badge_error)
+                self.logger.exception("Could not draw the rare badge on GiftCell")
             image_view = cell.imageView
             receiver = image_view.getImageReceiver()
             self._bear_catalog += 1
@@ -832,7 +837,6 @@ class WinterBearSkinPlugin(BasePlugin):
         if not self._write_field(cell, "giftRibbonPaintEffect", ribbon_effect):
             raise RuntimeError("ChatActionCell.giftRibbonPaintEffect недоступен")
 
-        self._replace_chat_gift_price(cell, action, decoration)
         cell.invalidate()
 
     def _restore_chat_decoration(self, decoration):
@@ -907,7 +911,22 @@ class WinterBearSkinPlugin(BasePlugin):
                 self._chat_decorations.pop(key, None)
                 return
 
-            self._apply_chat_rare_badge(cell, message, action)
+            try:
+                self._apply_chat_rare_badge(cell, message, action)
+            except Exception as badge_error:
+                self._diagnostic_stage = "Лента «Редкий» в сообщении"
+                self._record_error(badge_error)
+                self.logger.exception("Could not draw the rare badge on ChatActionCell")
+
+            decoration = self._chat_decorations.get(key)
+            if decoration is not None:
+                try:
+                    self._replace_chat_gift_price(cell, action, decoration)
+                except Exception as price_error:
+                    self._diagnostic_stage = "Визуальная цена в сообщении"
+                    self._record_error(price_error)
+                    self.logger.exception("Could not override bear price in ChatActionCell")
+
             receiver = cell.getPhotoImage()
             if receiver is None:
                 return
