@@ -38,12 +38,13 @@ SKIN_FILES = {
 SKIN_CHOICES = (
     "Новогодний костюм",
     "Зимний мишка с бубенчиком",
+    "Обычный мишка",
     "Гринвич · Лесной",
     "Гринвич · Изумрудный",
     "Гринвич · Лунный",
-    "Обычный мишка",
 )
-SKIN_KEYS = ("new_year", "winter", "greenwich_moss", "greenwich_emerald", "greenwich_moon", "original")
+# First three indices remain compatible with saved settings from plugin 2.16.0.
+SKIN_KEYS = ("new_year", "winter", "original", "greenwich_moss", "greenwich_emerald", "greenwich_moon")
 
 
 class _AfterHook(MethodHook):
@@ -774,11 +775,11 @@ class WinterBearSkinPlugin(BasePlugin):
             return
         source = static_layout.getText()
         source_string = str(source)
-        matches = list(re.finditer(r"(?<!\\d)15(?!\\d)", source_string))
+        matches = list(re.finditer(r"(?<!\d)15(?!\d)", source_string))
         if not matches:
             return
 
-        from android.text import SpannableStringBuilder
+        SpannableStringBuilder = jclass("android.text.SpannableStringBuilder")
         builder = SpannableStringBuilder(source)
         for match in reversed(matches):
             builder.replace(match.start(), match.end(), str(DISPLAY_PRICE_STARS))
