@@ -892,11 +892,6 @@ class WinterBearSkinPlugin(BasePlugin):
                 if not self._write_field(cell, field_name, forced):
                     raise RuntimeError(f"ChatActionCell.{field_name} недоступен")
 
-        try:
-            cell.invalidate()
-        except Exception:
-            pass
-
     def _before_chat_action_draw(self, param):
         self._chat_action_draw_calls += 1
         try:
@@ -993,6 +988,7 @@ class WinterBearSkinPlugin(BasePlugin):
 
             try:
                 self._apply_chat_rare_badge(cell, message, action)
+                cell.invalidate()
             except Exception as badge_error:
                 self._diagnostic_stage = "Лента «Редкий» в сообщении"
                 self._record_error(badge_error)
@@ -1227,6 +1223,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
+            f"ChatActionCell.onDraw={self._chat_action_draw_hooks}; "
             f"StarGiftSheet.TopView={self._star_top_view_hooks}; SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
