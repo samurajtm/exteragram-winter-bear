@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Отдельные анимированные скины мишки, редкая лента в карточках и локальная цена 50 ⭐."
 __author__ = "samurajtm"
-__version__ = "2.18.0"
+__version__ = "2.19.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -90,6 +90,8 @@ class WinterBearSkinPlugin(BasePlugin):
         self._send_sheet_hooks = 0
         self._chat_action_draw_hooks = 0
         self._chat_action_draw_calls = 0
+        self._receiver_image_hooks = 0
+        self._receiver_image_calls = 0
         self._gift_cell_calls = 0
         self._chat_action_calls = 0
         self._star_top_view_calls = 0
@@ -106,6 +108,13 @@ class WinterBearSkinPlugin(BasePlugin):
         self._last_error_stage = "—"
         self._last_traceback = "Ошибок в текущем запуске пока нет"
 
+        # The sticker image may arrive asynchronously after setStarsGift().
+        self._install_hook(
+            "org.telegram.messenger.ImageReceiver",
+            "setImageBitmap",
+            self._after_receiver_image,
+            "_receiver_image_hooks",
+        )
         self._install_hook(
             "org.telegram.ui.Gifts.GiftSheet$GiftCell",
             "setStarsGift",
@@ -272,7 +281,7 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             self._diagnostic_stage = "Загрузка исходной TGS-анимации"
             def load_tgs(url, label):
-                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.18.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.19.0"})
                 with urllib.request.urlopen(request, timeout=30) as response:
                     encoded = response.read(900000)
                 # The original asset is line-wrapped Base64; validate=True rejects CR/LF.
@@ -706,6 +715,7 @@ class WinterBearSkinPlugin(BasePlugin):
             "thumb_filter": receiver.getThumbFilter(),
             "applied": False,
             "drawable": None,
+            "applying": False,
         }
 
     def _register_target(self, view, receiver, kind, parent, image_view=None, skip_if_applied=False):
@@ -734,6 +744,39 @@ class WinterBearSkinPlugin(BasePlugin):
                 self._apply_pending()
         else:
             self._apply_skin(state)
+
+    def _after_receiver_image(self, param):
+        self._receiver_image_calls += 1
+        try:
+            receiver = param.thisObject
+            receiver_id = self._identity(receiver)
+            with self._lock:
+                candidates = [
+                    state for state in self._states.values()
+                    if state.get("receiver_id") == receiver_id
+                ]
+            if not candidates:
+                return
+            incoming = param.args[0] if param.args else None
+            if incoming is None:
+                return
+            for state in candidates:
+                if state.get("applying"):
+                    continue
+                own = state.get("drawable")
+                if own is not None and self._identity(incoming) == self._identity(own):
+                    continue
+                if SKIN_KEYS[self._selected_skin] == "original":
+                    continue
+                state["applied"] = False
+                state["drawable"] = None
+                self._diagnostic_stage = "Перехват фактической загрузки стикера"
+                self._last_event = "Telegram загрузил исходный стикер; повторно применяю выбранный скин"
+                self._apply_skin(state)
+        except Exception as e:
+            self._diagnostic_stage = "Подмена ImageReceiver.setImageBitmap"
+            self._record_error(e)
+            self.logger.exception("Could not replace the asynchronously loaded stock gift sticker")
 
     def _after_gift_cell(self, param):
         self._gift_cell_calls += 1
@@ -1089,7 +1132,11 @@ class WinterBearSkinPlugin(BasePlugin):
             if drawable is None:
                 raise RuntimeError("RLottieDrawable не создан")
 
-            receiver.setImageBitmap(drawable)
+            state["applying"] = True
+            try:
+                receiver.setImageBitmap(drawable)
+            finally:
+                state["applying"] = False
             state["applied"] = True
             state["skin_key"] = skin_key
             state["drawable"] = drawable
