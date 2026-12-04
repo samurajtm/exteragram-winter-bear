@@ -1060,7 +1060,7 @@ class WinterBearSkinPlugin(BasePlugin):
             if sheet_key not in self._send_buttons:
                 self._send_buttons[sheet_key] = (
                     button,
-                    button.getText(),
+                    button.text.getText(),
                 )
 
             self_flag = bool(self._read_field(sheet, "self", False))
