@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+ <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff4b0"/><stop offset=".22" stop-color="#f8d76a"/><stop offset=".5" stop-color="#b97820"/><stop offset=".72" stop-color="#ffe89a"/><stop offset="1" stop-color="#8f4e12"/></linearGradient>
+ <linearGradient id="glass" x1=".1" y1="0" x2=".9" y2="1"><stop stop-color="#fff8d8"/><stop offset=".18" stop-color="#9df4ed"/><stop offset=".48" stop-color="#2a91c7"/><stop offset=".78" stop-color="#242b79"/><stop offset="1" stop-color="#a8f9ef"/></linearGradient>
+ <radialGradient id="core" cx=".35" cy=".25" r=".8"><stop stop-color="#fff"/><stop offset=".16" stop-color="#b7ffff"/><stop offset=".55" stop-color="#4be0d5"/><stop offset="1" stop-color="#1b3d87"/></radialGradient>
+ <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="13"/></filter>
+</defs>
+<ellipse cx="256" cy="425" rx="125" ry="25" fill="#101d46" opacity=".22" filter="url(#shadow)"/>
+<path d="M256 54 293 91 346 84 365 136 416 161 404 216 438 256 404 296 416 351 365 376 346 428 293 421 256 458 219 421 166 428 147 376 96 351 108 296 74 256 108 216 96 161 147 136 166 84 219 91Z" fill="url(#gold)" stroke="#fff1b1" stroke-width="8"/>
+<path d="M256 83 283 119 332 111 345 158 391 181 379 229 411 256 379 283 391 331 345 354 332 401 283 393 256 429 229 393 180 401 167 354 121 331 133 283 101 256 133 229 121 181 167 158 180 111 229 119Z" fill="#16265b" stroke="#fff0a1" stroke-width="5"/>
+<path d="M256 128 337 175 337 337 256 384 175 337 175 175Z" fill="url(#glass)" stroke="url(#gold)" stroke-width="12"/>
+<path d="M256 147 316 184 316 324 256 360 196 324 196 184Z" fill="url(#core)" stroke="#bafcff" stroke-width="4"/>
+<path d="m256 166 16 56 56 16-56 16-16 56-16-56-56-16 56-16Z" fill="#fff9cf" opacity=".95"/>
+<path d="M202 184 237 165 218 231Z" fill="#fff" opacity=".7"/><path d="M310 326 276 345 294 281Z" fill="#ffef9a" opacity=".5"/>
+<circle cx="256" cy="256" r="13" fill="#fff"/><circle cx="256" cy="256" r="6" fill="#fff"/>
+<path d="M146 147 159 158M353 354l13 13M353 158l13-13M146 365l13-13" stroke="#fff9d6" stroke-width="8" stroke-linecap="round"/>
+</svg>
