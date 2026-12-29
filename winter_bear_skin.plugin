@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление анимации подарков."
 __author__ = "samurajtm"
-__version__ = "2.28.0"
+__version__ = "2.29.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -46,7 +46,7 @@ FIREWORKS_FRAME_SMOOTHING = 0.35
 FIREWORKS_PARTICLE_FADE_IN_MS = 220
 GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS = 18
 GIFT_ENTRY_ANIMATION_DURATION_MS = 420
-GIFT_STICKER_FADE_IN_MS = 360
+GIFT_STICKER_FADE_IN_MS = 180
 GIFT_ENTRY_ANIMATION_START_SCALE = 0.985
 GIFT_ENTRY_ANIMATION_START_TRANSLATION_DP = 12
 CAPTURE_MODE_SETTING = "capture_mode"
@@ -150,6 +150,12 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_sticker_fade_started = 0
         self._gift_sticker_fade_completed = 0
         self._gift_sticker_fade_failures = 0
+        self._star_unique_layout_calls = 0
+        self._star_unique_priority_updates = 0
+        self._gift_effects_started = 0
+        self._gift_effects_failures = 0
+        self._gift_effect_tokens = {}
+        self._receiver_attach_calls = 0
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
         self._download_in_progress = False
@@ -171,6 +177,9 @@ class WinterBearSkinPlugin(BasePlugin):
         self._chat_action_draw_calls = 0
         self._receiver_image_hooks = 0
         self._receiver_image_calls = 0
+        self._receiver_attach_hooks = 0
+        self._star_unique_layout_hooks = 0
+        self._star_unique_layout_before_hooks = 0
         self._gift_cell_calls = 0
         self._chat_action_calls = 0
         self._star_top_view_calls = 0
@@ -219,6 +228,24 @@ class WinterBearSkinPlugin(BasePlugin):
             "setImageBitmapByKey",
             self._after_gift_sticker_bitmap_loaded,
             "_gift_sticker_load_hooks",
+        )
+        self._install_hook(
+            "org.telegram.messenger.ImageReceiver",
+            "onAttachedToWindow",
+            self._after_receiver_attached,
+            "_receiver_attach_hooks",
+        )
+        self._install_hook(
+            "org.telegram.ui.Stars.StarGiftUniqueActionLayout",
+            "set",
+            self._after_unique_gift_layout_set,
+            "_star_unique_layout_hooks",
+        )
+        self._install_before_hook(
+            "org.telegram.ui.Stars.StarGiftUniqueActionLayout",
+            "set",
+            self._before_unique_gift_layout_set,
+            "_star_unique_layout_before_hooks",
         )
         self._install_hook(
             "org.telegram.messenger.ImageReceiver",
@@ -954,7 +981,7 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             self._diagnostic_stage = "Загрузка исходной TGS-анимации"
             def load_tgs(url, label):
-                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.24.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.29.0"})
                 with urllib.request.urlopen(request, timeout=30) as response:
                     encoded = response.read(900000)
                 # The original asset is line-wrapped Base64; validate=True rejects CR/LF.
@@ -1412,7 +1439,14 @@ class WinterBearSkinPlugin(BasePlugin):
         self._diagnostic_stage = "Подготовка выбранного скина мишки"
         self._last_event = "Мишка обнаружен · проверяю выбранный вариант"
         if SKIN_KEYS[self._selected_skin] != "original":
-            ready = self._ensure_asset(view.getContext())
+            context_view = (
+                self._read_field(view, "view")
+                if kind == "unique-gift-layout"
+                else view
+            )
+            if context_view is None:
+                return
+            ready = self._ensure_asset(context_view.getContext())
             if ready:
                 self._apply_pending()
         else:
@@ -1788,6 +1822,223 @@ class WinterBearSkinPlugin(BasePlugin):
             except Exception:
                 pass
 
+    def _message_action(self, message):
+        owner = self._read_field(message, "messageOwner")
+        return self._read_field(owner, "action")
+
+    def _is_unique_star_gift(self, message):
+        try:
+            action = self._message_action(message)
+            if action is None:
+                return False
+            name = str(action.getClass().getName()).rsplit(".", 1)[-1]
+            return name == "TL_messageActionStarGiftUnique"
+        except Exception:
+            return False
+
+    @classmethod
+    def _gift_base_id(cls, gift):
+        base_id = cls._read_field(gift, "gift_id")
+        if base_id is not None:
+            try:
+                value = int(base_id)
+                if value > 0:
+                    return value
+            except Exception:
+                pass
+        return cls._gift_id(gift)
+
+    def _gift_receiver_info(self, cell, message):
+        if self._is_unique_star_gift(message):
+            layout = self._read_field(cell, "starGiftLayout")
+            receiver = self._read_field(layout, "imageReceiver")
+            if layout is not None and receiver is not None:
+                return receiver, layout, "unique-gift-layout", True
+        try:
+            receiver = cell.getPhotoImage()
+        except Exception:
+            receiver = None
+        if receiver is None:
+            return None, cell, "chat-action", False
+        return receiver, cell, "chat-action", False
+
+    def _message_is_new_incoming_star_gift(self, message):
+        try:
+            action = self._message_action(message)
+            if action is None:
+                return False
+            action_name = str(action.getClass().getName()).rsplit(".", 1)[-1]
+            if action_name not in (
+                "TL_messageActionStarGift",
+                "TL_messageActionStarGiftUnique",
+            ):
+                return False
+            if bool(self._read_field(action, "refunded", False)):
+                return False
+            if bool(message.isOutOwner()):
+                return False
+            if bool(self._read_field(message, "playedGiftAnimation", False)):
+                return False
+            return bool(self._read_field(message, "wasUnread", False))
+        except Exception:
+            return False
+
+    def _start_gift_effect_immediately(self, cell, message):
+        if not self._message_is_new_incoming_star_gift(message):
+            return False
+        token = self._gift_sticker_message_token(message)
+        if token is None:
+            return False
+        try:
+            if token in self._gift_effect_tokens:
+                self._write_field(message, "wasUnread", False)
+                return True
+            context = cell.getContext()
+            if not str(context.getClass().getName()).endswith("LaunchActivity"):
+                return False
+            overlay = context.getFireworksOverlay()
+            if overlay is None:
+                return False
+            # Start before Telegram begins waiting for the gift TGS download.
+            overlay.start()
+            self._write_field(message, "wasUnread", False)
+            self._gift_effect_tokens[token] = True
+            self._gift_effects_started += 1
+            if len(self._gift_effect_tokens) > 128:
+                self._gift_effect_tokens.pop(next(iter(self._gift_effect_tokens)))
+            return True
+        except Exception:
+            self._gift_effects_failures += 1
+            if self._gift_effects_failures <= 5:
+                self.logger.exception("Could not start gift confetti before the sticker download")
+            return False
+
+    def _prioritize_unique_gift_receiver(self, receiver):
+        if receiver is None:
+            return False
+        try:
+            # StarGiftUniqueActionLayout owns a separate ImageReceiver. Promote
+            # both its preview and the actual model TGS above normal chat media.
+            receiver.setFileLoadingPriority(3)
+            receiver.setAllowStartLottieAnimation(True)
+            receiver.setAllowDecodeSingleFrame(True)
+            receiver.setManualAlphaAnimator(False)
+            receiver.setCrossfadeDuration(0)
+            receiver.moveImageToFront()
+            receiver.moveLottieToFront()
+            animation = receiver.getLottieAnimation()
+            if animation is not None and not bool(animation.isRunning()):
+                animation.start()
+            receiver.invalidate()
+            self._star_unique_priority_updates += 1
+            return True
+        except Exception:
+            self.logger.exception("Could not prioritize the unique NFT image receiver")
+            return False
+
+    def _before_unique_gift_layout_set(self, param):
+        try:
+            args = param.args
+            message = args[0] if args is not None and len(args) else None
+            if not self._is_unique_star_gift(message):
+                return
+            layout = param.thisObject
+            receiver = self._read_field(layout, "imageReceiver")
+            self._prioritize_unique_gift_receiver(receiver)
+        except Exception:
+            self.logger.exception("Could not prepare the NFT receiver before its image is set")
+
+    def _after_unique_gift_layout_set(self, param):
+        self._star_unique_layout_calls += 1
+        try:
+            layout = param.thisObject
+            message = self._read_field(layout, "currentMessageObject")
+            if not self._is_unique_star_gift(message):
+                return
+            receiver = self._read_field(layout, "imageReceiver")
+            cell = self._read_field(layout, "view")
+            self._prioritize_unique_gift_receiver(receiver)
+            if cell is not None:
+                self._track_gift_sticker_receiver(cell, message)
+                cell.invalidate()
+        except Exception:
+            self.logger.exception("Could not prioritize an NFT image after its layout was bound")
+
+    def _state_current_receiver(self, state):
+        view = state.get("view")
+        kind = state.get("kind")
+        if view is None:
+            return None
+        try:
+            if kind == "gift-cell":
+                return view.imageView.getImageReceiver()
+            if kind == "unique-gift-layout":
+                return view.imageReceiver
+            return view.getPhotoImage()
+        except Exception:
+            return None
+
+    def _skin_state_for_receiver(self, receiver):
+        if receiver is None:
+            return None
+        receiver_id = self._identity(receiver)
+        with self._lock:
+            for state in self._states.values():
+                if state.get("receiver_id") == receiver_id:
+                    return state
+        return None
+
+    def _ensure_skin_animation_running(self, receiver):
+        state = self._skin_state_for_receiver(receiver)
+        if state is None or not state.get("applied"):
+            return False
+        drawable = state.get("drawable")
+        if drawable is None:
+            return False
+        try:
+            current = receiver.getLottieAnimation()
+            if current is None or self._identity(current) != self._identity(drawable):
+                return False
+            drawable.setAutoRepeat(1)
+            if not bool(drawable.isRunning()):
+                try:
+                    frame_count = int(drawable.getFramesCount())
+                    current_frame = int(drawable.getCurrentFrame())
+                    if frame_count > 1 and current_frame >= frame_count - 1:
+                        drawable.setCurrentFrame(0, True, True)
+                except Exception:
+                    pass
+                drawable.start()
+                receiver.invalidate()
+            return True
+        except Exception:
+            self.logger.exception("Could not resume the selected animated bear TGS")
+            return False
+
+    def _reapply_skin_for_receiver(self, receiver, loaded=None):
+        state = self._skin_state_for_receiver(receiver)
+        if state is None or state.get("applying"):
+            return False
+        if SKIN_KEYS[self._selected_skin] == "original":
+            return False
+        try:
+            current = receiver.getLottieAnimation()
+            if current is None:
+                return False
+            if loaded is not None and self._identity(current) != self._identity(loaded):
+                return False
+            own = state.get("drawable")
+            if own is not None and self._identity(current) == self._identity(own):
+                self._ensure_skin_animation_running(receiver)
+                return True
+            state["applied"] = False
+            state["drawable"] = None
+            self._apply_skin(state)
+            return bool(state.get("applied"))
+        except Exception:
+            self.logger.exception("Could not restore the selected bear skin after the TGS load")
+            return False
+
     def _gift_sticker_message_token(self, message):
         if not self._is_gift_action(message):
             return None
@@ -1827,11 +2078,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 self.logger.exception("Could not restore a recycled gift sticker receiver")
 
     def _track_gift_sticker_receiver(self, cell, message):
-        receiver = None
-        try:
-            receiver = cell.getPhotoImage()
-        except Exception:
-            pass
+        receiver, target_view, target_kind, is_unique = self._gift_receiver_info(cell, message)
         if receiver is None:
             return
 
@@ -1858,6 +2105,9 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_sticker_fade_states[receiver_key] = {
             "receiver": receiver,
             "cell": cell,
+            "target_view": target_view,
+            "target_kind": target_kind,
+            "unique": bool(is_unique),
             "token": token,
             "active": False,
         }
@@ -1870,7 +2120,9 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             args = param.args
             message = args[0] if args is not None and len(args) else None
-            self._track_gift_sticker_receiver(param.thisObject, message)
+            cell = param.thisObject
+            self._start_gift_effect_immediately(cell, message)
+            self._track_gift_sticker_receiver(cell, message)
         except Exception:
             self.logger.exception("Could not register an incoming gift sticker receiver")
 
@@ -1884,26 +2136,6 @@ class WinterBearSkinPlugin(BasePlugin):
                 pass
 
             receiver = param.thisObject
-            receiver_key = self._identity(receiver)
-            state = self._gift_sticker_fade_states.get(receiver_key)
-            if state is None or state.get("active"):
-                return
-
-            cell = state.get("cell")
-            message = self._read_field(cell, "currentMessageObject")
-            if self._gift_sticker_message_token(message) != state.get("token"):
-                self._gift_sticker_fade_states.pop(receiver_key, None)
-                return
-
-            try:
-                if self._identity(cell.getPhotoImage()) != receiver_key:
-                    self._gift_sticker_fade_states.pop(receiver_key, None)
-                    return
-            except Exception:
-                return
-
-            # Star gifts use RLottie/TGS. Ignore raster thumbnails and only
-            # start the image transition for the actual animated sticker payload.
             args = param.args
             loaded = args[0] if args is not None and len(args) else None
             if loaded is None:
@@ -1911,7 +2143,50 @@ class WinterBearSkinPlugin(BasePlugin):
             loaded_class = str(loaded.getClass().getName())
             if not loaded_class.endswith("RLottieDrawable"):
                 return
-            if receiver.getLottieAnimation() is None:
+
+            receiver_key = self._identity(receiver)
+            state = self._gift_sticker_fade_states.get(receiver_key)
+            if state is not None:
+                cell = state.get("cell")
+                message = self._read_field(cell, "currentMessageObject")
+                if self._gift_sticker_message_token(message) != state.get("token"):
+                    self._gift_sticker_fade_states.pop(receiver_key, None)
+                    state = None
+                else:
+                    expected_receiver, _target, _kind, is_unique = self._gift_receiver_info(
+                        cell, message
+                    )
+                    if (
+                        expected_receiver is None
+                        or self._identity(expected_receiver) != receiver_key
+                    ):
+                        self._gift_sticker_fade_states.pop(receiver_key, None)
+                        state = None
+                    elif is_unique or state.get("unique"):
+                        # Unique NFT cards use their own image receiver and
+                        # already carry a real preview. Do not hold the image
+                        # behind the generic gift fade.
+                        if not self._reapply_skin_for_receiver(receiver, loaded):
+                            try:
+                                receiver.setAllowStartLottieAnimation(True)
+                                if not bool(loaded.isRunning()):
+                                    loaded.start()
+                            except Exception:
+                                pass
+                        return
+
+            # setImageBitmapByKey can replace the selected bear with Telegram's
+            # late TGS decode. Re-apply our drawable as soon as that decode lands.
+            if self._reapply_skin_for_receiver(receiver, loaded):
+                return
+
+            if state is None or state.get("active"):
+                return
+
+            cell = state.get("cell")
+            message = self._read_field(cell, "currentMessageObject")
+            if self._gift_sticker_message_token(message) != state.get("token"):
+                self._gift_sticker_fade_states.pop(receiver_key, None)
                 return
 
             original_duration = int(
@@ -1946,6 +2221,7 @@ class WinterBearSkinPlugin(BasePlugin):
             if args is not None and len(args) > 1 and args[1] is not None:
                 return
             receiver = param.thisObject
+            self._ensure_skin_animation_running(receiver)
             receiver_key = self._identity(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
             if state is None or not state.get("active"):
@@ -1967,6 +2243,13 @@ class WinterBearSkinPlugin(BasePlugin):
             if self._gift_sticker_fade_failures <= 5:
                 self.logger.exception("Could not finish the incoming gift sticker fade")
 
+    def _after_receiver_attached(self, param):
+        self._receiver_attach_calls += 1
+        try:
+            self._ensure_skin_animation_running(param.thisObject)
+        except Exception:
+            self.logger.exception("Could not resume the selected bear after ImageReceiver attachment")
+
     def _after_chat_action(self, param):
         self._chat_action_calls += 1
         try:
@@ -1978,37 +2261,59 @@ class WinterBearSkinPlugin(BasePlugin):
             action = self._read_field(owner, "action")
             gift = self._read_field(action, "gift")
             key = self._identity(cell)
+            is_unique = self._is_unique_star_gift(message)
+            gift_id = self._gift_base_id(gift) if is_unique else self._gift_id(gift)
 
-            if self._gift_id(gift) != BEAR_GIFT_ID:
+            layout = self._read_field(cell, "starGiftLayout")
+            if gift_id != BEAR_GIFT_ID:
                 with self._lock:
                     self._states.pop(key, None)
+                    if layout is not None:
+                        self._states.pop(self._identity(layout), None)
                 previous = self._chat_decorations.pop(key, None)
                 if previous is not None:
                     self._restore_chat_decoration(previous)
                 return
 
-            try:
-                self._apply_chat_rare_badge(cell, message, action)
-                cell.invalidate()
-            except Exception as badge_error:
-                self._diagnostic_stage = "Лента «Редкий» в сообщении"
-                self._record_error(badge_error)
-                self.logger.exception("Could not draw the rare badge on ChatActionCell")
-
-            decoration = self._chat_decorations.get(key)
-            if decoration is not None:
+            if not is_unique:
                 try:
-                    self._replace_chat_gift_price(cell, action, decoration)
-                except Exception as price_error:
-                    self._diagnostic_stage = "Визуальная цена в сообщении"
-                    self._record_error(price_error)
-                    self.logger.exception("Could not override bear price in ChatActionCell")
+                    self._apply_chat_rare_badge(cell, message, action)
+                    cell.invalidate()
+                except Exception as badge_error:
+                    self._diagnostic_stage = "Лента «Редкий» в сообщении"
+                    self._record_error(badge_error)
+                    self.logger.exception("Could not draw the rare badge on ChatActionCell")
 
-            receiver = cell.getPhotoImage()
+                decoration = self._chat_decorations.get(key)
+                if decoration is not None:
+                    try:
+                        self._replace_chat_gift_price(cell, action, decoration)
+                    except Exception as price_error:
+                        self._diagnostic_stage = "Визуальная цена в сообщении"
+                        self._record_error(price_error)
+                        self.logger.exception("Could not override bear price in ChatActionCell")
+
+                target_view = cell
+                receiver = cell.getPhotoImage()
+                target_kind = "chat-action"
+            else:
+                if layout is None:
+                    return
+                target_view = layout
+                receiver = self._read_field(layout, "imageReceiver")
+                target_kind = "unique-gift-layout"
+                self._prioritize_unique_gift_receiver(receiver)
+
             if receiver is None:
                 return
             self._bear_messages += 1
-            self._register_target(cell, receiver, "chat-action", message, skip_if_applied=True)
+            self._register_target(
+                target_view,
+                receiver,
+                target_kind,
+                message,
+                skip_if_applied=True,
+            )
         except Exception as e:
             self._diagnostic_stage = "Обработка ChatActionCell.setMessageObject"
             self._record_error(e)
@@ -2064,10 +2369,7 @@ class WinterBearSkinPlugin(BasePlugin):
             state["applied"] = False
 
         try:
-            if state["kind"] == "gift-cell":
-                current_receiver = view.imageView.getImageReceiver()
-            else:
-                current_receiver = view.getPhotoImage()
+            current_receiver = self._state_current_receiver(state)
             if current_receiver is None or self._identity(current_receiver) != state["receiver_id"]:
                 return
 
@@ -2090,9 +2392,18 @@ class WinterBearSkinPlugin(BasePlugin):
             if drawable is None:
                 raise RuntimeError("RLottieDrawable не создан")
 
+            # Explicitly reset and start the custom TGS. ImageReceiver can be
+            # rebound while its asynchronous frame decoder is still preparing
+            # the first frame; the extra start is idempotent and avoids a
+            # permanently static first frame after a recycled-cell bind.
+            receiver.setAllowStartLottieAnimation(True)
+            receiver.setAllowDecodeSingleFrame(True)
+            drawable.setAutoRepeat(1)
+            drawable.setCurrentFrame(0, True, True)
             state["applying"] = True
             try:
                 receiver.setImageBitmap(drawable)
+                drawable.start()
             finally:
                 state["applying"] = False
             state["applied"] = True
@@ -2103,9 +2414,15 @@ class WinterBearSkinPlugin(BasePlugin):
             skin_name = SKIN_CHOICES[self._selected_skin]
             self._last_event = f"Модель применена: {skin_name} · исходная анимация и руки сохранены"
             try:
-                view.invalidate()
                 if state["kind"] == "gift-cell":
+                    view.invalidate()
                     view.invalidateCustom()
+                elif state["kind"] == "unique-gift-layout":
+                    parent_view = self._read_field(view, "view")
+                    if parent_view is not None:
+                        parent_view.invalidate()
+                else:
+                    view.invalidate()
             except Exception:
                 pass
         except Exception:
@@ -2170,10 +2487,7 @@ class WinterBearSkinPlugin(BasePlugin):
         if view is None or receiver is None:
             return
         try:
-            if state["kind"] == "gift-cell":
-                current_receiver = view.imageView.getImageReceiver()
-            else:
-                current_receiver = view.getPhotoImage()
+            current_receiver = self._state_current_receiver(state)
             if current_receiver is None or self._identity(current_receiver) != state["receiver_id"]:
                 return
 
@@ -2189,6 +2503,17 @@ class WinterBearSkinPlugin(BasePlugin):
                     None,
                     state.get("parent"),
                 )
+            elif state["kind"] == "unique-gift-layout":
+                receiver.setImage(
+                    location,
+                    state.get("image_filter"),
+                    state.get("thumb_location"),
+                    state.get("thumb_filter"),
+                    None,
+                    state.get("parent"),
+                    0,
+                )
+                receiver.setAllowStartLottieAnimation(True)
             else:
                 receiver.setImage(
                     location,
@@ -2229,6 +2554,9 @@ class WinterBearSkinPlugin(BasePlugin):
             f"TGS подарков: хуки {self._gift_sticker_track_hooks}/{self._gift_sticker_load_hooks}/"
             f"{self._gift_sticker_draw_hooks} · проявлено {self._gift_sticker_fade_completed} · "
             f"ошибок {self._gift_sticker_fade_failures}\n"
+            f"NFT receiver: хуки {self._star_unique_layout_before_hooks}/{self._star_unique_layout_hooks} · "
+            f"приоритетов {self._star_unique_priority_updates} · эффектов сразу {self._gift_effects_started} "
+            f"(ошибок {self._gift_effects_failures})\n"
             f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
@@ -2333,6 +2661,13 @@ class WinterBearSkinPlugin(BasePlugin):
             f"{self._gift_sticker_track_hooks}/{self._gift_sticker_load_hooks}/"
             f"{self._gift_sticker_load_calls}/{self._gift_sticker_fade_started}/"
             f"{self._gift_sticker_fade_completed}/{self._gift_sticker_fade_failures}\n"
+            f"NFT layout hooks/binds/priority: "
+            f"{self._star_unique_layout_before_hooks}/{self._star_unique_layout_hooks}/"
+            f"{self._star_unique_layout_calls}/{self._star_unique_priority_updates}\n"
+            f"Immediate gift effects started/errors: "
+            f"{self._gift_effects_started}/{self._gift_effects_failures}\n"
+            f"ImageReceiver attach hooks/calls: "
+            f"{self._receiver_attach_hooks}/{self._receiver_attach_calls}\n"
             f"Применено скинов: {self._applied}; обновлений цены: {self._price_updates}\n"
             f"Загрузок TGS: {self._download_count}\n"
             f"Ошибка: {self._last_error}\n"
