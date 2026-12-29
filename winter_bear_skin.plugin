@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление анимации подарков."
 __author__ = "samurajtm"
-__version__ = "2.30.0"
+__version__ = "2.30.1"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -416,16 +416,23 @@ class WinterBearSkinPlugin(BasePlugin):
             if particle_class is None:
                 raise RuntimeError("FireworksOverlay$Particle class not found")
 
-            self._fireworks_particle_type_field = particle_class.getDeclaredField("type")
+            # find_class returns Chaquopy's JavaClass proxy, not a
+            # java.lang.Class instance. Resolve the actual runtime classes
+            # before using Java reflection.
+            java_class = jclass("java.lang.Class")
+            particle_reflection_class = java_class.forName(particle_class_name)
+            fireworks_reflection_class = java_class.forName(FIREWORKS_CLASS)
+
+            self._fireworks_particle_type_field = particle_reflection_class.getDeclaredField("type")
             self._fireworks_particle_type_field.setAccessible(True)
-            self._fireworks_particle_color_field = particle_class.getDeclaredField("colorType")
+            self._fireworks_particle_color_field = particle_reflection_class.getDeclaredField("colorType")
             self._fireworks_particle_color_field.setAccessible(True)
 
-            self._fireworks_particle_paints_field = fireworks_class.getDeclaredField("paint")
+            self._fireworks_particle_paints_field = fireworks_reflection_class.getDeclaredField("paint")
             self._fireworks_particle_paints_field.setAccessible(True)
-            self._fireworks_particle_stars_field = fireworks_class.getDeclaredField("starsDrawable")
+            self._fireworks_particle_stars_field = fireworks_reflection_class.getDeclaredField("starsDrawable")
             self._fireworks_particle_stars_field.setAccessible(True)
-            self._fireworks_particle_hearts_field = fireworks_class.getDeclaredField("heartDrawable")
+            self._fireworks_particle_hearts_field = fireworks_reflection_class.getDeclaredField("heartDrawable")
             self._fireworks_particle_hearts_field.setAccessible(True)
 
             self._install_before_hook(
