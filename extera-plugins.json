@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Исправлена регистрация ImageReceiver для обоих overload StarGiftUniqueActionLayout.set: SVG-силуэт убирается и при установке NFT из MessageObject, и при прямой установке TL_starGiftUnique. Конфетти prewarm.",
+      "description": "Исправлено распознавание вложенных TL-классов Java для TL_messageActionStarGiftUnique и TL_starGiftUnique: NFT receiver регистрируется до setGiftImage, SVG-силуэт убирается в обоих overload. Конфетти prewarm.",
       "author": "samurajtm",
-      "version": "2.39.0",
+      "version": "2.40.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,8 +18,8 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "02006b03f9762100237cd9eea60d32d2e61e27387e5292b83fa78515c843c397",
-      "size": 140997,
+      "sha256": "0a09c04c79182e4c03535b7192ead9bf944a13f43e93cc56d4b5d2a62cc53316",
+      "size": 141143,
       "updated_at": "2026-12-29"
     }
   ]
