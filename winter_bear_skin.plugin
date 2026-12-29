@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление входящих подарков."
 __author__ = "samurajtm"
-__version__ = "2.26.0"
+__version__ = "2.27.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -43,6 +43,7 @@ CAPTURE_PARTICLE_DRIFT_SCALE = 0.76
 FIREWORKS_MIN_FRAME_MS = 6.0
 FIREWORKS_MAX_FRAME_MS = 17.0
 FIREWORKS_FRAME_SMOOTHING = 0.35
+FIREWORKS_PARTICLE_FADE_IN_MS = 220
 GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS = 18
 GIFT_ENTRY_ANIMATION_DURATION_MS = 420
 GIFT_ENTRY_ANIMATION_START_SCALE = 0.985
@@ -95,6 +96,20 @@ class WinterBearSkinPlugin(BasePlugin):
         self._fireworks_start_counts = {}
         self._fireworks_fall_counts = {}
         self._fireworks_particle_fields = None
+        self._fireworks_particle_fade_birth = {}
+        self._fireworks_particle_fade_active = {}
+        self._fireworks_particle_fade_ready = False
+        self._fireworks_particle_type_field = None
+        self._fireworks_particle_color_field = None
+        self._fireworks_particle_paints_field = None
+        self._fireworks_particle_stars_field = None
+        self._fireworks_particle_hearts_field = None
+        self._fireworks_particle_fade_hooks = 0
+        self._fireworks_particle_fade_after_hooks = 0
+        self._fireworks_particle_fade_calls = 0
+        self._fireworks_particle_fade_scheduled = 0
+        self._fireworks_particle_fade_applied = 0
+        self._fireworks_particle_fade_failures = 0
         self._fireworks_restarts = 0
         self._fireworks_loop_restarting = False
         self._fireworks_draw_after_hooks = 0
@@ -272,6 +287,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self.logger.warning("FireworksOverlay not found; gift effects were left unchanged")
             return
 
+        self._install_fireworks_particle_fade_hooks(fireworks_class)
         hooks_installed = 0
         start_method = get_method(FIREWORKS_CLASS, "start", "boolean")
         if start_method is not None and self.hook_method(
@@ -332,6 +348,121 @@ class WinterBearSkinPlugin(BasePlugin):
             self._capture_mode_enabled(),
             self._upward_loop_enabled(),
         )
+
+    def _install_fireworks_particle_fade_hooks(self, fireworks_class):
+        try:
+            particle_class_name = FIREWORKS_CLASS + "$Particle"
+            particle_class = find_class(particle_class_name)
+            if particle_class is None:
+                raise RuntimeError("FireworksOverlay$Particle class not found")
+
+            self._fireworks_particle_type_field = particle_class.getDeclaredField("type")
+            self._fireworks_particle_type_field.setAccessible(True)
+            self._fireworks_particle_color_field = particle_class.getDeclaredField("colorType")
+            self._fireworks_particle_color_field.setAccessible(True)
+
+            self._fireworks_particle_paints_field = fireworks_class.getDeclaredField("paint")
+            self._fireworks_particle_paints_field.setAccessible(True)
+            self._fireworks_particle_stars_field = fireworks_class.getDeclaredField("starsDrawable")
+            self._fireworks_particle_stars_field.setAccessible(True)
+            self._fireworks_particle_hearts_field = fireworks_class.getDeclaredField("heartDrawable")
+            self._fireworks_particle_hearts_field.setAccessible(True)
+
+            self._install_before_hook(
+                particle_class_name,
+                "draw",
+                self._before_fireworks_particle_draw,
+                "_fireworks_particle_fade_hooks",
+            )
+            self._install_hook(
+                particle_class_name,
+                "draw",
+                self._after_fireworks_particle_draw,
+                "_fireworks_particle_fade_after_hooks",
+            )
+            self._fireworks_particle_fade_ready = bool(
+                self._fireworks_particle_fade_hooks
+                and self._fireworks_particle_fade_after_hooks
+            )
+            if not self._fireworks_particle_fade_ready:
+                self.logger.warning(
+                    "Per-particle confetti fade hooks unavailable; particles keep native opacity"
+                )
+        except Exception as e:
+            self._fireworks_particle_fade_ready = False
+            self._diagnostic_stage = "Плавное появление конфетти"
+            self._record_error(e)
+            self.logger.exception("Could not install per-particle confetti fade hooks")
+
+    def _fireworks_particle_draw_target(self, particle):
+        particle_type = int(self._fireworks_particle_type_field.getByte(particle))
+        color_index = int(self._fireworks_particle_color_field.getByte(particle))
+
+        if particle_type in (0, 1):
+            values = self._fireworks_particle_paints_field.get(None)
+        elif particle_type == 2:
+            values = self._fireworks_particle_stars_field.get(None)
+            hearts = self._fireworks_particle_hearts_field.get(None)
+            if hearts is not None:
+                values = hearts
+        else:
+            return None
+
+        if values is None:
+            return None
+        return values[color_index]
+
+    def _before_fireworks_particle_draw(self, param):
+        self._fireworks_particle_fade_calls += 1
+        if not self._fireworks_particle_fade_ready:
+            return
+        try:
+            particle = param.thisObject
+            key = int(self._java_system.identityHashCode(particle))
+            born_at = self._fireworks_particle_fade_birth.get(key)
+            if born_at is None:
+                return
+
+            now = int(self._fireworks_clock.elapsedRealtime())
+            age_ms = max(0, now - int(born_at))
+            if age_ms >= FIREWORKS_PARTICLE_FADE_IN_MS:
+                self._fireworks_particle_fade_birth.pop(key, None)
+                return
+
+            progress = float(age_ms) / float(FIREWORKS_PARTICLE_FADE_IN_MS)
+            alpha_factor = progress * (2.0 - progress)
+            target = self._fireworks_particle_draw_target(particle)
+            if target is None:
+                self._fireworks_particle_fade_birth.pop(key, None)
+                return
+
+            original_alpha = int(target.getAlpha())
+            self._fireworks_particle_fade_active[key] = (target, original_alpha)
+            target.setAlpha(max(0, min(255, int(round(original_alpha * alpha_factor)))))
+            self._fireworks_particle_fade_applied += 1
+        except Exception:
+            self._fireworks_particle_fade_failures += 1
+            active = self._fireworks_particle_fade_active.pop(
+                int(self._java_system.identityHashCode(param.thisObject)), None
+            )
+            if active is not None:
+                try:
+                    active[0].setAlpha(active[1])
+                except Exception:
+                    pass
+            if self._fireworks_particle_fade_failures <= 3:
+                self.logger.exception("Could not fade in a gift confetti particle")
+
+    def _after_fireworks_particle_draw(self, param):
+        try:
+            key = int(self._java_system.identityHashCode(param.thisObject))
+            active = self._fireworks_particle_fade_active.pop(key, None)
+            if active is not None:
+                active[0].setAlpha(active[1])
+        except Exception:
+            self._fireworks_particle_fade_failures += 1
+            if self._fireworks_particle_fade_failures <= 3:
+                self.logger.exception("Could not restore gift confetti particle alpha")
 
     def _trim_fireworks(self, overlay, limit):
         try:
@@ -511,8 +642,18 @@ class WinterBearSkinPlugin(BasePlugin):
         )
         width, height = self._fireworks_bounds(overlay)
 
+        fade_clock = self._fireworks_clock
+        fade_now = (
+            int(fade_clock.elapsedRealtime())
+            if self._fireworks_particle_fade_ready and fade_clock is not None
+            else None
+        )
         for index in range(start, count):
             particle = particles.get(index)
+            if fade_now is not None:
+                particle_key = int(self._java_system.identityHashCode(particle))
+                self._fireworks_particle_fade_birth[particle_key] = fade_now
+                self._fireworks_particle_fade_scheduled += 1
             size = int(size_field.getByte(particle))
             if size > 0:
                 size_field.setByte(
@@ -527,6 +668,12 @@ class WinterBearSkinPlugin(BasePlugin):
                 move_y_field.setFloat(
                     particle, float(move_y_field.getFloat(particle)) * drift_scale
                 )
+
+        if len(self._fireworks_particle_fade_birth) > 256 and fade_now is not None:
+            stale_before = fade_now - FIREWORKS_PARTICLE_FADE_IN_MS * 4
+            for particle_key, born_at in list(self._fireworks_particle_fade_birth.items()):
+                if int(born_at) < stale_before:
+                    self._fireworks_particle_fade_birth.pop(particle_key, None)
 
     def _after_fireworks_start(self, param):
         self._fireworks_calls += 1
@@ -1882,6 +2029,10 @@ class WinterBearSkinPlugin(BasePlugin):
             f"(частиц удалено {self._particles_trimmed}); "
             f"onDraw={self._fireworks_draw_hooks} "
             f"(сглажено кадров {self._fireworks_draw_adjusted}); "
+            f"fade частиц={self._fireworks_particle_fade_hooks}/"
+            f"{self._fireworks_particle_fade_after_hooks} "
+            f"(запланировано {self._fireworks_particle_fade_scheduled}, "
+            f"ошибок {self._fireworks_particle_fade_failures}); "
             f"циклы={self._fireworks_restarts}; снизу вверх={self._upward_loop_enabled()}; "
             f"StarGiftSheet.TopView={self._star_top_view_hooks}; SendGiftSheet={self._send_sheet_hooks}"
         )
@@ -1954,6 +2105,10 @@ class WinterBearSkinPlugin(BasePlugin):
             f"ChatUtils.addTimestamp hooks/calls/hidden: {self._gift_timestamp_insert_hooks}/{self._gift_timestamp_insert_calls}/{self._gift_timestamp_insert_hidden}\n"
             f"FireworksOverlay hooks/calls/particles_trimmed: {self._fireworks_hooks}/{self._fireworks_calls}/{self._particles_trimmed}\n"
             f"FireworksOverlay.onDraw hooks/calls/adjusted: {self._fireworks_draw_hooks}/{self._fireworks_draw_calls}/{self._fireworks_draw_adjusted}\n"
+            f"Particle.draw fade hooks/calls/scheduled/applied/errors: "
+            f"{self._fireworks_particle_fade_hooks + self._fireworks_particle_fade_after_hooks}/"
+            f"{self._fireworks_particle_fade_calls}/{self._fireworks_particle_fade_scheduled}/"
+            f"{self._fireworks_particle_fade_applied}/{self._fireworks_particle_fade_failures}\n"
             f"Циклический запуск hooks/calls: {self._fireworks_draw_after_hooks}/{self._fireworks_draw_after_calls}; "
             f"повторено циклов: {self._fireworks_restarts}\n"
             f"Тест снизу вверх: {self._upward_loop_enabled()}\n"
