@@ -144,6 +144,9 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_entry_animations_count = 0
         self._gift_entry_animation_failures = 0
         self._gift_sticker_fade_states = {}
+        self._gift_nft_entry_animations = {}
+        self._gift_nft_entry_animation_count = 0
+        self._gift_nft_entry_animation_failures = 0
         self._gift_sticker_track_hooks = 0
         self._gift_sticker_load_hooks = 0
         self._gift_sticker_draw_hooks = 0
@@ -2138,6 +2141,64 @@ class WinterBearSkinPlugin(BasePlugin):
         except Exception:
             self.logger.exception("Could not register an incoming gift sticker receiver")
 
+    def _animate_unique_nft_entry(self, state):
+        """Reveal a newly decoded NFT image with a short upward slide."""
+        try:
+            token = state.get("token")
+            layout = state.get("target_view")
+            if token is None or layout is None:
+                return False
+            age_seconds = time.time() - token[2]
+            if age_seconds < -5 or age_seconds > GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS:
+                return False
+
+            key = self._identity(layout)
+            previous = self._gift_nft_entry_animations.get(key)
+            if previous is not None and previous.get("token") == token:
+                return False
+            if previous is not None:
+                previous_view = previous.get("view")
+                if previous_view is not None:
+                    previous_view.animate().cancel()
+                    previous_view.setAlpha(1.0)
+                    previous_view.setTranslationY(0.0)
+
+            AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
+            DecelerateInterpolator = jclass("android.view.animation.DecelerateInterpolator")
+            layout.animate().cancel()
+            layout.setAlpha(0.0)
+            layout.setTranslationY(float(AndroidUtilities.dp(28)))
+            animator = layout.animate()
+            animator.alpha(1.0)
+            animator.translationY(0.0)
+            animator.setDuration(560)
+            animator.setInterpolator(DecelerateInterpolator(1.7))
+            animator.withLayer()
+            animator.start()
+
+            self._gift_nft_entry_animations[key] = {"token": token, "view": layout}
+            self._gift_nft_entry_animation_count += 1
+            if len(self._gift_nft_entry_animations) > 64:
+                oldest_key = next(iter(self._gift_nft_entry_animations))
+                stale = self._gift_nft_entry_animations.pop(oldest_key, None)
+                if stale is not None:
+                    stale_view = stale.get("view")
+                    if stale_view is not None:
+                        stale_view.animate().cancel()
+                        stale_view.setAlpha(1.0)
+                        stale_view.setTranslationY(0.0)
+            return True
+        except Exception:
+            self._gift_nft_entry_animation_failures += 1
+            if self._gift_nft_entry_animation_failures <= 5:
+                self.logger.exception("Could not animate the NFT image entering from below")
+            try:
+                layout.setAlpha(1.0)
+                layout.setTranslationY(0.0)
+            except Exception:
+                pass
+            return False
+
     def _after_gift_sticker_bitmap_loaded(self, param):
         self._gift_sticker_load_calls += 1
         try:
@@ -2152,11 +2213,18 @@ class WinterBearSkinPlugin(BasePlugin):
             loaded = args[0] if args is not None and len(args) else None
             if loaded is None:
                 return
+
+            receiver_key = self._identity(receiver)
+            state = self._gift_sticker_fade_states.get(receiver_key)
+            if state is not None and state.get("unique"):
+                # The first decoded NFT preview/image is the visible entrance
+                # point; don't wait for the animated TGS drawable to arrive.
+                self._animate_unique_nft_entry(state)
+
             loaded_class = str(loaded.getClass().getName())
             if not loaded_class.endswith("RLottieDrawable"):
                 return
 
-            receiver_key = self._identity(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
             if state is not None:
                 cell = state.get("cell")
@@ -2716,6 +2784,17 @@ class WinterBearSkinPlugin(BasePlugin):
                     pass
         self._gift_entry_animations.clear()
         self._gift_entry_last_bind.clear()
+
+        for state in list(self._gift_nft_entry_animations.values()):
+            view = state.get("view")
+            if view is not None:
+                try:
+                    view.animate().cancel()
+                    view.setAlpha(1.0)
+                    view.setTranslationY(0.0)
+                except Exception:
+                    pass
+        self._gift_nft_entry_animations.clear()
 
         with self._lock:
             states = list(self._states.values())
