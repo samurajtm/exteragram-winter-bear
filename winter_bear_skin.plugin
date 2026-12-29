@@ -1798,12 +1798,7 @@ class WinterBearSkinPlugin(BasePlugin):
             message_date = int(self._read_field(owner, "date", 0) or 0)
             message_id = int(self._read_field(owner, "id", 0) or 0)
             dialog_id = int(message.getDialogId())
-            age_seconds = time.time() - message_date
-            if (
-                message_date <= 0
-                or age_seconds < -5
-                or age_seconds > GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS
-            ):
+            if message_date <= 0:
                 return None
             return (dialog_id, message_id, message_date)
         except Exception:
@@ -1843,6 +1838,13 @@ class WinterBearSkinPlugin(BasePlugin):
         receiver_key = self._identity(receiver)
         previous = self._gift_sticker_fade_states.get(receiver_key)
         token = self._gift_sticker_message_token(message)
+        if token is not None:
+            age_seconds = time.time() - token[2]
+            if (
+                age_seconds < -5
+                or age_seconds > GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS
+            ):
+                token = None
         if previous is not None and previous.get("token") == token:
             return
 
