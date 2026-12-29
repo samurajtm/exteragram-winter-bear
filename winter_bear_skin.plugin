@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, оригинальная NFT-анимация с сохранением реальной миниатюры и скрытие даты подарочных событий."
+__description__ = "Скины мишки, показ оригинальной NFT-модели без силуэтных заглушек, ранняя загрузка и синхронное появление анимации и конфетти."
 __author__ = "samurajtm"
-__version__ = "2.44.0"
+__version__ = "2.45.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -160,6 +160,14 @@ class WinterBearSkinPlugin(BasePlugin):
         self._nft_image_receivers = {}
         self._nft_image_set_hooks = 0
         self._nft_placeholder_suppressed = 0
+        self._nft_message_prefetch_hooks = 0
+        self._nft_send_preview_prefetch_hooks = 0
+        self._nft_message_prefetch_calls = 0
+        self._nft_send_preview_prefetch_calls = 0
+        self._nft_document_prefetches = 0
+        self._nft_prefetch_failures = 0
+        self._nft_main_frame_loaded = 0
+        self._nft_confetti_started = 0
         self._gift_nft_entry_animation_count = 0
         self._gift_nft_entry_animation_failures = 0
         self._gift_sticker_track_hooks = 0
@@ -211,6 +219,20 @@ class WinterBearSkinPlugin(BasePlugin):
         self._last_error = "—"
         self._last_error_stage = "—"
         self._last_traceback = "Ошибок в текущем запуске пока нет"
+
+        # Fetch incoming NFT models as soon as MessageObject is built, before ChatActionCell binds the layout.
+        self._install_constructor_hook(
+            "org.telegram.messenger.MessageObject",
+            self._after_message_object_constructed,
+            "_nft_message_prefetch_hooks",
+        )
+        # The send-preview constructor receives the selected NFT before it creates/binds its ImageReceiver.
+        self._install_constructor_hook(
+            "org.telegram.ui.Gifts.GiftMessageBottomSheet",
+            self._before_gift_message_bottom_sheet_created,
+            "_nft_send_preview_prefetch_hooks",
+            before=True,
+        )
 
         # The sticker image may arrive asynchronously after setStarsGift().
         self._install_hook(
@@ -304,7 +326,10 @@ class WinterBearSkinPlugin(BasePlugin):
             self._after_launch_activity_resumed,
             "_launch_resume_hooks",
         )
+        # The overlay can still be unmeasured during onPluginLoad; retry after the first layout pass.
         run_on_ui_thread(self._prewarm_current_fireworks_overlay)
+        run_on_ui_thread(self._prewarm_current_fireworks_overlay, 120)
+        run_on_ui_thread(self._prewarm_current_fireworks_overlay, 320)
 
         self._diagnostic_stage = "Хуки установлены"
         self._last_event = (
@@ -340,6 +365,21 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = f"Установка before {method_name}"
             self._record_error(e)
             self.logger.exception(f"Winter Bear: before-hook installation failed: {class_name}.{method_name}")
+
+    def _install_constructor_hook(self, class_name, callback, counter_name, before=False):
+        try:
+            cls = find_class(class_name)
+            if cls is None:
+                return
+            hook = _BeforeHook(callback) if before else _AfterHook(callback)
+            hooks = self.hook_all_constructors(cls, hook)
+            setattr(self, counter_name, len(hooks or []))
+            if not hooks:
+                self.logger.warning("No constructor hooks installed for %s", class_name)
+        except Exception as e:
+            self._diagnostic_stage = f"Установка конструктора {class_name.rsplit(chr(46), 1)[-1]}"
+            self._record_error(e)
+            self.logger.exception("Winter Bear: constructor hook installation failed: %s", class_name)
 
     def _on_capture_mode_changed(self, enabled):
         enabled = bool(enabled)
@@ -505,7 +545,13 @@ class WinterBearSkinPlugin(BasePlugin):
 
     def _after_launch_activity_resumed(self, param):
         activity = param.thisObject
-        run_on_ui_thread(lambda: self._prewarm_fireworks_particles(activity.getFireworksOverlay()))
+        try:
+            overlay = activity.getFireworksOverlay()
+            # onResume can precede the overlay first layout; fill the particle pool after measurement.
+            run_on_ui_thread(lambda: self._prewarm_fireworks_particles(overlay), 100)
+            run_on_ui_thread(lambda: self._prewarm_fireworks_particles(overlay), 280)
+        except Exception:
+            self.logger.exception("Could not schedule FireworksOverlay prewarming after resume")
 
     def _after_fireworks_start_light(self, param):
         try:
@@ -2054,15 +2100,20 @@ class WinterBearSkinPlugin(BasePlugin):
         except Exception:
             return False
 
-    def _prefetch_unique_gift_document(self, payload, receiver):
-        """Queue the original NFT model before the layout asks ImageReceiver to display it."""
+    def _prefetch_unique_gift_document(self, payload, receiver=None, account=None, parent_object=None):
+        """Queue the original NFT model before a message or send-preview view binds it."""
         try:
             gift = payload
             if self._is_unique_star_gift(payload):
                 action = self._message_action(payload)
                 gift = self._read_field(action, "gift")
+            elif payload is not None:
+                nested_gift = self._read_field(payload, "gift")
+                if nested_gift is not None and self._is_unique_star_gift_payload(nested_gift):
+                    gift = nested_gift
             if gift is None or not self._is_unique_star_gift_payload(gift):
                 return False
+
             attributes = self._read_field(gift, "attributes")
             if attributes is None:
                 return False
@@ -2077,20 +2128,61 @@ class WinterBearSkinPlugin(BasePlugin):
                     continue
             if document is None:
                 return False
+
+            if account is None:
+                if receiver is not None:
+                    account = int(receiver.getCurrentAccount())
+                else:
+                    account = self._read_field(payload, "currentAccount", None)
+                    if account is None:
+                        account = jclass("org.telegram.messenger.UserConfig").selectedAccount
+            account = int(account)
+            parent = parent_object if parent_object is not None else gift
             FileLoader = jclass("org.telegram.messenger.FileLoader")
-            account = int(receiver.getCurrentAccount())
-            parent = payload if self._is_unique_star_gift(payload) else gift
-            # Start transfer while the gift card is being constructed.
+            # Start the real WebM/TGS model transfer at high priority. Do not warm only the SVG/thumb:
+            # those are the silhouette layers that must not be used as the NFT's first visible frame.
             FileLoader.getInstance(account).loadFile(
                 document, parent, FileLoader.PRIORITY_HIGH, 0
             )
-            self._nft_document_prefetches = getattr(
-                self, "_nft_document_prefetches", 0
-            ) + 1
+            self._nft_document_prefetches += 1
+            self._last_event = "NFT: original model queued before ImageReceiver binding"
             return True
         except Exception:
+            self._nft_prefetch_failures += 1
             self.logger.exception("Could not prefetch the original NFT model")
             return False
+
+    def _after_message_object_constructed(self, param):
+        try:
+            message = param.thisObject
+            if not self._is_unique_star_gift(message):
+                return
+            owner = self._read_field(message, "messageOwner")
+            message_date = int(self._read_field(owner, "date", 0) or 0)
+            age_seconds = time.time() - message_date
+            # Do not download models while a user scrolls old chat history.
+            if message_date <= 0 or age_seconds < -5 or age_seconds > 300:
+                return
+            self._nft_message_prefetch_calls += 1
+            account = self._read_field(message, "currentAccount", None)
+            self._prefetch_unique_gift_document(message, account=account)
+        except Exception:
+            self._nft_prefetch_failures += 1
+            self.logger.exception("Could not prefetch a newly received unique gift")
+
+    def _before_gift_message_bottom_sheet_created(self, param):
+        try:
+            args = param.args
+            gift = args[2] if args is not None and len(args) > 2 else None
+            if gift is None or not self._is_unique_star_gift_payload(gift):
+                return
+            self._nft_send_preview_prefetch_calls += 1
+            account = jclass("org.telegram.messenger.UserConfig").selectedAccount
+            # This constructor runs before the preview layout calls setGiftImage().
+            self._prefetch_unique_gift_document(gift, account=account, parent_object=gift)
+        except Exception:
+            self._nft_prefetch_failures += 1
+            self.logger.exception("Could not prefetch the NFT before the send preview is created")
 
     def _before_unique_gift_layout_set(self, param):
         try:
@@ -2107,7 +2199,11 @@ class WinterBearSkinPlugin(BasePlugin):
             if not self._is_unique_star_gift_payload(payload):
                 self._nft_image_receivers.pop(receiver_key, None)
                 return
-            # Queue the original model before native setGiftImage() binds it.
+            # Register the unread message before setImage can synchronously hit cache.
+            cell = self._read_field(layout, "view")
+            if cell is not None and self._is_unique_star_gift(payload):
+                self._track_gift_sticker_receiver(cell, payload)
+            # Fallback prefetch for paths that did not pass through the earlier constructors.
             self._prefetch_unique_gift_document(payload, receiver)
             self._prioritize_unique_gift_receiver(receiver)
             self._nft_image_receivers[receiver_key] = receiver
@@ -2132,21 +2228,27 @@ class WinterBearSkinPlugin(BasePlugin):
             # in the 11-argument overload: those are the actual NFT document.
             if args is None:
                 return
+            # Reapply priority/animation flags immediately before the native document request;
+            # set(MessageObject, ...) resets these values before calling setGiftImage().
+            self._prioritize_unique_gift_receiver(receiver)
             if len(args) == 9:
-                # Keep Telegram's real document thumbnail while it fetches the
-                # full NFT. Only remove the generated SVG silhouette; removing
-                # thumbLocation too leaves the receiver blank during download.
+                # 9-arg overload: args[0:2] are the real NFT document.
+                # Remove both fallback layers (raster silhouette and SVG silhouette).
+                args[2] = None
+                args[3] = None
                 args[4] = None
             elif len(args) == 11:
-                # 11-arg delegate: args[2:4] are the actual NFT document.
-                # Preserve args[4:6] (real thumb), remove only args[6] (SVG).
+                # 11-arg delegate: args[2:4] are the real NFT document.
+                # Remove only thumbLocation/thumbFilter/svgThumb; preserve the model itself.
+                args[4] = None
+                args[5] = None
                 args[6] = None
             else:
                 return
             self._nft_placeholder_suppressed = getattr(
                 self, "_nft_placeholder_suppressed", 0
             ) + 1
-            self._last_event = "NFT: preview/thumb отключены; загружается полный документ"
+            self._last_event = "NFT: скрыты обе заглушки; показывается только оригинальный документ"
         except Exception:
             self.logger.exception("Could not remove the generated NFT SVG silhouette")
 
@@ -2396,6 +2498,38 @@ class WinterBearSkinPlugin(BasePlugin):
                 pass
             return False
 
+    def _start_unique_gift_confetti(self, state):
+        """Start native fireworks on the first real NFT document frame, not on its thumb."""
+        try:
+            if state.get("confetti_started"):
+                return False
+            cell = state.get("cell")
+            message = self._read_field(cell, "currentMessageObject")
+            if self._gift_sticker_message_token(message) != state.get("token"):
+                return False
+            action = self._message_action(message)
+            if bool(self._read_field(action, "refunded", False)):
+                # Refunded gifts already use Telegram's ordinary gift-sticker callback.
+                return False
+            if not bool(self._read_field(message, "wasUnread", False)):
+                return False
+
+            activity = jclass("org.telegram.ui.LaunchActivity").instance
+            if activity is None:
+                return False
+            overlay = activity.getFireworksOverlay()
+            if overlay is None:
+                return False
+            overlay.start()
+            self._write_field(message, "wasUnread", False)
+            state["confetti_started"] = True
+            self._nft_confetti_started += 1
+            self._last_event = "NFT: основной кадр загружен; конфетти запущены синхронно"
+            return True
+        except Exception:
+            self.logger.exception("Could not start fireworks on the first real NFT frame")
+            return False
+
     def _after_gift_sticker_bitmap_loaded(self, param):
         self._gift_sticker_load_calls += 1
         try:
@@ -2414,13 +2548,44 @@ class WinterBearSkinPlugin(BasePlugin):
             receiver_key = self._identity(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
             if state is not None and state.get("unique"):
+                # ImageReceiver.TYPE_IMAGE == 0; TYPE_THUMB == 1 and must never
+                # start NFT entry animation or fireworks (it is the silhouette fallback).
+                image_type = int(args[2]) if args is not None and len(args) > 2 else -1
+                if image_type != 0:
+                    return
+
+                cell = state.get("cell")
+                message = self._read_field(cell, "currentMessageObject")
+                if self._gift_sticker_message_token(message) != state.get("token"):
+                    self._gift_sticker_fade_states.pop(receiver_key, None)
+                    return
+                expected_receiver, _target, _kind, is_unique = self._gift_receiver_info(
+                    cell, message
+                )
+                if (
+                    not is_unique
+                    or expected_receiver is None
+                    or self._identity(expected_receiver) != receiver_key
+                ):
+                    self._gift_sticker_fade_states.pop(receiver_key, None)
+                    return
+
+                # Only now has the original model document entered ImageReceiver's main-image slot.
+                self._prioritize_unique_gift_receiver(receiver)
+                try:
+                    receiver.startAnimation()
+                except Exception:
+                    pass
                 self._animate_unique_nft_entry(state)
+                self._start_unique_gift_confetti(state)
+                self._nft_main_frame_loaded += 1
+                self._last_event = f"NFT: основной кадр готов ({self._nft_main_frame_loaded})"
+                return
 
             loaded_class = str(loaded.getClass().getName())
             if not loaded_class.endswith("RLottieDrawable"):
                 return
 
-            state = self._gift_sticker_fade_states.get(receiver_key)
             if state is not None:
                 cell = state.get("cell")
                 message = self._read_field(cell, "currentMessageObject")
@@ -2438,9 +2603,6 @@ class WinterBearSkinPlugin(BasePlugin):
                         self._gift_sticker_fade_states.pop(receiver_key, None)
                         state = None
                     elif is_unique or state.get("unique"):
-                        # Unique NFT cards use their own image receiver. Their
-                        # model thumbnail is promoted separately, so do not hold
-                        # the eventual image behind the generic gift fade.
                         if not self._reapply_skin_for_receiver(receiver, loaded):
                             try:
                                 receiver.setAllowStartLottieAnimation(True)
@@ -2935,7 +3097,13 @@ class WinterBearSkinPlugin(BasePlugin):
             f"NFT layout hooks/binds/priority: "
             f"{self._star_unique_layout_before_hooks}/{self._star_unique_layout_hooks}/"
             f"{self._star_unique_layout_calls}/{self._star_unique_priority_updates}\n"
-            f"Confetti start: native Telegram gift-animation callback (no setMessageObject pre-start)\n"
+            f"NFT prefetch hooks/message hits/send-preview hits/docs/failures: "
+            f"{self._nft_message_prefetch_hooks}/{self._nft_message_prefetch_calls}/"
+            f"{self._nft_send_preview_prefetch_hooks}/{self._nft_send_preview_prefetch_calls}/"
+            f"{self._nft_document_prefetches}/{self._nft_prefetch_failures}\n"
+            f"NFT main frames/placeholders/unique confetti: "
+            f"{self._nft_main_frame_loaded}/{self._nft_placeholder_suppressed}/{self._nft_confetti_started}\n"
+            f"Confetti start: native TGS callback + unique NFT main-frame callback\n"
             f"ImageReceiver attach hooks/calls: "
             f"{self._receiver_attach_hooks}/{self._receiver_attach_calls}\n"
             f"Применено скинов: {self._applied}; обновлений цены: {self._price_updates}\n"
