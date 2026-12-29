@@ -133,6 +133,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_timestamp_insert_calls = 0
         self._gift_timestamp_insert_hidden = 0
         self._states = {}
+        self._states_by_receiver = {}
         self._price_cells = {}
         self._send_buttons = {}
         self._rare_cells = {}
@@ -1422,7 +1423,8 @@ class WinterBearSkinPlugin(BasePlugin):
         key = self._identity(view)
         with self._lock:
             old = self._states.get(key)
-            if old is not None and old.get("receiver_id") == self._identity(receiver):
+            receiver_id = self._identity(receiver)
+            if old is not None and old.get("receiver_id") == receiver_id:
                 # Retain the first Telegram image location so "Обычный мишка"
                 # can always restore the untouched source animation.
                 old["view"] = view
@@ -1433,8 +1435,13 @@ class WinterBearSkinPlugin(BasePlugin):
                 self._states[key] = old
                 state = old
             else:
+                if old is not None:
+                    old_receiver_id = old.get("receiver_id")
+                    if self._states_by_receiver.get(old_receiver_id) is old:
+                        self._states_by_receiver.pop(old_receiver_id, None)
                 state = self._receiver_state(view, receiver, kind, parent, image_view)
                 self._states[key] = state
+            self._states_by_receiver[receiver_id] = state
 
         self._diagnostic_stage = "Подготовка выбранного скина мишки"
         self._last_event = "Мишка обнаружен · проверяю выбранный вариант"
@@ -1498,8 +1505,7 @@ class WinterBearSkinPlugin(BasePlugin):
                     pass
             if gift_id != BEAR_GIFT_ID:
                 key = self._identity(cell)
-                with self._lock:
-                    self._states.pop(key, None)
+                self._remove_skin_state(key)
                 self._price_cells.pop(key, None)
                 self._rare_cells.pop(key, None)
                 return
@@ -1964,6 +1970,15 @@ class WinterBearSkinPlugin(BasePlugin):
         except Exception:
             self.logger.exception("Could not prioritize an NFT image after its layout was bound")
 
+    def _remove_skin_state(self, view_key):
+        with self._lock:
+            state = self._states.pop(view_key, None)
+            if state is not None:
+                receiver_id = state.get("receiver_id")
+                if self._states_by_receiver.get(receiver_id) is state:
+                    self._states_by_receiver.pop(receiver_id, None)
+        return state
+
     def _state_current_receiver(self, state):
         view = state.get("view")
         kind = state.get("kind")
@@ -1983,10 +1998,7 @@ class WinterBearSkinPlugin(BasePlugin):
             return None
         receiver_id = self._identity(receiver)
         with self._lock:
-            for state in self._states.values():
-                if state.get("receiver_id") == receiver_id:
-                    return state
-        return None
+            return self._states_by_receiver.get(receiver_id)
 
     def _ensure_skin_animation_running(self, receiver):
         state = self._skin_state_for_receiver(receiver)
@@ -2222,8 +2234,7 @@ class WinterBearSkinPlugin(BasePlugin):
                 return
             receiver = param.thisObject
             receiver_key = self._identity(receiver)
-            if receiver_key in self._gift_sticker_fade_states:
-                self._ensure_skin_animation_running(receiver)
+            self._ensure_skin_animation_running(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
             if state is None or not state.get("active"):
                 return
@@ -2247,9 +2258,7 @@ class WinterBearSkinPlugin(BasePlugin):
     def _after_receiver_attached(self, param):
         self._receiver_attach_calls += 1
         try:
-            receiver = param.thisObject
-            if self._identity(receiver) in self._gift_sticker_fade_states:
-                self._ensure_skin_animation_running(receiver)
+            self._ensure_skin_animation_running(param.thisObject)
         except Exception:
             self.logger.exception("Could not resume the selected bear after ImageReceiver attachment")
 
@@ -2269,10 +2278,9 @@ class WinterBearSkinPlugin(BasePlugin):
 
             layout = self._read_field(cell, "starGiftLayout")
             if gift_id != BEAR_GIFT_ID:
-                with self._lock:
-                    self._states.pop(key, None)
-                    if layout is not None:
-                        self._states.pop(self._identity(layout), None)
+                self._remove_skin_state(key)
+                if layout is not None:
+                    self._remove_skin_state(self._identity(layout))
                 previous = self._chat_decorations.pop(key, None)
                 if previous is not None:
                     self._restore_chat_decoration(previous)
@@ -2709,6 +2717,7 @@ class WinterBearSkinPlugin(BasePlugin):
         with self._lock:
             states = list(self._states.values())
             self._states.clear()
+            self._states_by_receiver.clear()
         for state in states:
             self._restore_state(state)
 
