@@ -2175,9 +2175,9 @@ class WinterBearSkinPlugin(BasePlugin):
                         self._gift_sticker_fade_states.pop(receiver_key, None)
                         state = None
                     elif is_unique or state.get("unique"):
-                        # Unique NFT cards use their own image receiver and
-                        # already carry a real preview. Do not hold the image
-                        # behind the generic gift fade.
+                        # Unique NFT cards use their own image receiver. Their
+                        # model thumbnail is promoted separately, so do not hold
+                        # the eventual image behind the generic gift fade.
                         if not self._reapply_skin_for_receiver(receiver, loaded):
                             try:
                                 receiver.setAllowStartLottieAnimation(True)
@@ -2234,7 +2234,8 @@ class WinterBearSkinPlugin(BasePlugin):
                 return
             receiver = param.thisObject
             receiver_key = self._identity(receiver)
-            self._ensure_skin_animation_running(receiver)
+            if receiver_key in self._states_by_receiver:
+                self._ensure_skin_animation_running(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
             if state is None or not state.get("active"):
                 return
@@ -2258,7 +2259,9 @@ class WinterBearSkinPlugin(BasePlugin):
     def _after_receiver_attached(self, param):
         self._receiver_attach_calls += 1
         try:
-            self._ensure_skin_animation_running(param.thisObject)
+            receiver = param.thisObject
+            if self._identity(receiver) in self._states_by_receiver:
+                self._ensure_skin_animation_running(receiver)
         except Exception:
             self.logger.exception("Could not resume the selected bear after ImageReceiver attachment")
 
