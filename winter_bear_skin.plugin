@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, отключение preview-заглушек NFT с сохранением полного документа и запуск конфетти штатным обработчиком Telegram без синхронного старта при привязке сообщения."
 __author__ = "samurajtm"
-__version__ = "2.38.0"
+__version__ = "2.39.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -2026,16 +2026,30 @@ class WinterBearSkinPlugin(BasePlugin):
             self.logger.exception("Could not prioritize the unique NFT image receiver")
             return False
 
+    def _is_unique_star_gift_payload(self, value):
+        if self._is_unique_star_gift(value):
+            return True
+        try:
+            if value is None:
+                return False
+            name = str(value.getClass().getName()).rsplit(".", 1)[-1]
+            return name in ("TL_starGiftUnique", "starGiftUnique")
+        except Exception:
+            return False
+
     def _before_unique_gift_layout_set(self, param):
         try:
             args = param.args
-            message = args[0] if args is not None and len(args) else None
+            payload = args[0] if args is not None and len(args) else None
             layout = param.thisObject
             receiver = self._read_field(layout, "imageReceiver")
             if receiver is None:
                 return
             receiver_key = self._identity(receiver)
-            if not self._is_unique_star_gift(message):
+            # StarGiftUniqueActionLayout.set has TWO distinct overload families:
+            # set(MessageObject, boolean) and set(TL_starGiftUnique, ...).
+            # Register the receiver for both before setGiftImage() calls setImage().
+            if not self._is_unique_star_gift_payload(payload):
                 self._nft_image_receivers.pop(receiver_key, None)
                 return
             self._prioritize_unique_gift_receiver(receiver)
@@ -2083,7 +2097,9 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             layout = param.thisObject
             message = self._read_field(layout, "currentMessageObject")
-            if not self._is_unique_star_gift(message):
+            args = param.args
+            payload = args[0] if args is not None and len(args) else None
+            if not self._is_unique_star_gift_payload(message) and not self._is_unique_star_gift_payload(payload):
                 return
             receiver = self._read_field(layout, "imageReceiver")
             cell = self._read_field(layout, "view")
