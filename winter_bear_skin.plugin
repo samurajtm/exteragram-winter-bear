@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, загрузка NFT без SVG-заглушек и скрытие даты на подарочных событиях; конфетти через штатный обработчик Telegram."
+__description__ = "Скины мишки, оригинальная NFT-анимация без preview-силуэта и скрытие даты подарочных событий."
 __author__ = "samurajtm"
-__version__ = "2.41.0"
+__version__ = "2.42.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -160,9 +160,6 @@ class WinterBearSkinPlugin(BasePlugin):
         self._nft_image_receivers = {}
         self._nft_image_set_hooks = 0
         self._nft_placeholder_suppressed = 0
-        self._nft_static_gift_image_hooks = 0
-        self._nft_static_gift_image_calls = 0
-        self._nft_svg_thumb_bypassed = 0
         self._gift_nft_entry_animation_count = 0
         self._gift_nft_entry_animation_failures = 0
         self._gift_sticker_track_hooks = 0
@@ -231,8 +228,6 @@ class WinterBearSkinPlugin(BasePlugin):
             self._before_unique_gift_image_set,
             "_nft_image_set_hooks",
         )
-        # Hook the exact method that creates the NFT's SVG preview.
-        self._install_unique_gift_image_hook()
         self._install_hook(
             "org.telegram.ui.Gifts.GiftSheet$GiftCell",
             "setStarsGift",
@@ -932,28 +927,6 @@ class WinterBearSkinPlugin(BasePlugin):
         except Exception:
             self._fireworks_loop_restarting = False
             self.logger.exception("Could not restart the upward gift confetti loop")
-
-    def _install_unique_gift_image_hook(self):
-        try:
-            method = get_method(
-                "org.telegram.ui.Stars.StarsIntroActivity",
-                "setGiftImage",
-                "org.telegram.messenger.ImageReceiver",
-                "org.telegram.tgnet.TLRPC$Document",
-                "int",
-            )
-            if method is None:
-                raise RuntimeError("StarsIntroActivity.setGiftImage(ImageReceiver, Document, int) not found")
-            handle = self.hook_method(method, before=self._before_unique_gift_static_image)
-            self._nft_static_gift_image_hooks = int(bool(handle))
-            if handle:
-                self.logger.info("Unique NFT SVG-thumb bypass installed")
-            else:
-                self.logger.warning("Unique NFT SVG-thumb bypass could not be installed")
-        except Exception as e:
-            self._diagnostic_stage = "Перехват загрузки NFT без SVG-заглушки"
-            self._record_error(e)
-            self.logger.exception("Could not install the direct unique-gift image hook")
 
     def _install_gift_timestamp_hook(self):
         # ChatUtils adds a date badge to action events. Inspect both
@@ -2039,8 +2012,14 @@ class WinterBearSkinPlugin(BasePlugin):
                 receiver.bumpPriority()
             except Exception:
                 pass
+            # Unique NFT models can be WebM/AnimatedFileDrawable as well as
+            # TGS/RLottie. Telegram's regular chat-card path leaves ordinary
+            # animated-file playback disabled; enable both native decoders
+            # before setGiftImage queues the original document.
+            receiver.setAllowStartAnimation(True)
             receiver.setAllowStartLottieAnimation(True)
             receiver.setAllowDecodeSingleFrame(True)
+            receiver.setAutoRepeatCount(0)
             receiver.setManualAlphaAnimator(False)
             receiver.setCrossfadeDuration(0)
             receiver.moveImageToFront()
@@ -2121,50 +2100,6 @@ class WinterBearSkinPlugin(BasePlugin):
             self._last_event = "NFT: preview/thumb отключены; загружается полный документ"
         except Exception:
             self.logger.exception("Could not remove the generated NFT SVG silhouette")
-
-    def _before_unique_gift_static_image(self, param):
-        self._nft_static_gift_image_calls += 1
-        try:
-            args = param.args
-            if args is None or len(args) < 3:
-                return
-
-            receiver = args[0]
-            if receiver is None:
-                return
-            receiver_key = self._identity(receiver)
-            if receiver_key not in self._nft_image_receivers:
-                return
-
-            document = args[1]
-            if document is None:
-                return
-            size = int(args[2])
-
-            # StarsIntroActivity.setGiftImage() normally supplies a raster
-            # thumb location and DocumentObject.getSvgThumb(). Build the same
-            # document request without either preview source.
-            ImageLocation = jclass("org.telegram.messenger.ImageLocation")
-            image_location = ImageLocation.getForDocument(document)
-            if image_location is None:
-                return
-
-            receiver.setImage(
-                image_location,
-                f"{size}_{size}",
-                None,
-                None,
-                None,
-                0,
-                None,
-                None,
-                0,
-            )
-            param.setResult(None)
-            self._nft_svg_thumb_bypassed += 1
-            self._last_event = "NFT: документ загружается без SVG/raster preview"
-        except Exception:
-            self.logger.exception("Could not load unique NFT without the generated SVG placeholder")
 
     def _after_unique_gift_layout_set(self, param):
         self._star_unique_layout_calls += 1
