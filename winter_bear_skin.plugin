@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, локальная цена 50 ⭐, скрытие времени во всех подарочных сообщениях и оптимизация конфетти."
+__description__ = "Скины мишки, скрытие времени у подарков, сглаженная анимация и оптимизация конфетти."
 __author__ = "samurajtm"
-__version__ = "2.21.0"
+__version__ = "2.22.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -28,14 +28,19 @@ BEAR_GIFT_ID = 5170233102089322756
 DISPLAY_PRICE_STARS = 50
 FIREWORKS_CLASS = "org.telegram.ui.Components.FireworksOverlay"
 CHAT_UTILS_CLASS = "com.exteragram.messenger.utils.chats.ChatUtils"
-INITIAL_PARTICLE_LIMIT = 22
-TOTAL_PARTICLE_LIMIT = 30
+# Keep initial particles above FireworksOverlay's particlesCount / 2 threshold
+# (25 on low-end devices, 30 otherwise), or startFall() never runs.
+INITIAL_PARTICLE_LIMIT = 42
+TOTAL_PARTICLE_LIMIT = 54
 PARTICLE_SIZE_SCALE = 0.68
 PARTICLE_DRIFT_SCALE = 0.82
-CAPTURE_INITIAL_PARTICLE_LIMIT = 14
-CAPTURE_TOTAL_PARTICLE_LIMIT = 20
+CAPTURE_INITIAL_PARTICLE_LIMIT = 34
+CAPTURE_TOTAL_PARTICLE_LIMIT = 46
 CAPTURE_PARTICLE_SIZE_SCALE = 0.62
 CAPTURE_PARTICLE_DRIFT_SCALE = 0.76
+FIREWORKS_MIN_FRAME_MS = 6.0
+FIREWORKS_MAX_FRAME_MS = 17.0
+FIREWORKS_FRAME_SMOOTHING = 0.35
 CAPTURE_MODE_SETTING = "capture_mode"
 GIFT_ACTION_PREFIXES = ("TL_messageActionGift", "TL_messageActionStarGift")
 GIFT_ACTION_EXACT = {"TL_messageActionPrizeStars"}
@@ -82,6 +87,14 @@ class WinterBearSkinPlugin(BasePlugin):
         self._fireworks_hooks = 0
         self._fireworks_calls = 0
         self._particles_trimmed = 0
+        self._fireworks_draw_hooks = 0
+        self._fireworks_draw_calls = 0
+        self._fireworks_draw_adjusted = 0
+        self._fireworks_frame_state = {}
+        self._fireworks_time_field = None
+        self._fireworks_frame_filter_failed = False
+        self._fireworks_clock = None
+        self._java_system = None
         self._gift_timestamp_hooks = 0
         self._gift_timestamp_calls = 0
         self._gift_timestamps_hidden = 0
@@ -238,6 +251,22 @@ class WinterBearSkinPlugin(BasePlugin):
         ):
             hooks_installed += 1
 
+        # Smooth FireworksOverlay's per-frame delta before its own onDraw()
+        # reads lastUpdateTime. Cache the reflected field once, not every frame.
+        try:
+            self._fireworks_clock = jclass("android.os.SystemClock")
+            self._java_system = jclass("java.lang.System")
+        except Exception:
+            self._fireworks_clock = None
+            self._java_system = None
+
+        self._install_before_hook(
+            FIREWORKS_CLASS,
+            "onDraw",
+            self._before_fireworks_draw,
+            "_fireworks_draw_hooks",
+        )
+
         particle_method = get_method(FIREWORKS_CLASS, "createParticle", "boolean")
         if particle_method is not None and self.hook_method(
             particle_method, after=self._after_create_particle
@@ -246,8 +275,9 @@ class WinterBearSkinPlugin(BasePlugin):
 
         self._fireworks_hooks = hooks_installed
         self.logger.info(
-            "Gift confetti optimization installed hooks=%s capture_limits=%s/%s normal_limits=%s/%s capture_mode=%s",
+            "Gift confetti optimization installed hooks=%s draw_hooks=%s capture_limits=%s/%s normal_limits=%s/%s capture_mode=%s",
             hooks_installed,
+            self._fireworks_draw_hooks,
             CAPTURE_INITIAL_PARTICLE_LIMIT,
             CAPTURE_TOTAL_PARTICLE_LIMIT,
             INITIAL_PARTICLE_LIMIT,
@@ -269,8 +299,68 @@ class WinterBearSkinPlugin(BasePlugin):
         except Exception:
             self.logger.exception("Could not trim gift confetti particles")
 
+    def _before_fireworks_draw(self, param):
+        self._fireworks_draw_calls += 1
+        if self._fireworks_frame_filter_failed or self._fireworks_clock is None:
+            return
+        try:
+            view = param.thisObject
+            key = int(self._java_system.identityHashCode(view))
+            now = int(self._fireworks_clock.elapsedRealtime())
+            previous = self._fireworks_frame_state.get(key)
+
+            if previous is None:
+                smoothed_ms = 16.0
+            else:
+                previous_time, previous_smooth = previous
+                elapsed_ms = now - int(previous_time)
+                if elapsed_ms <= 0 or elapsed_ms > 40:
+                    measured_ms = 16.0
+                else:
+                    measured_ms = max(
+                        FIREWORKS_MIN_FRAME_MS,
+                        min(FIREWORKS_MAX_FRAME_MS, float(elapsed_ms)),
+                    )
+                smoothed_ms = float(previous_smooth) + (
+                    measured_ms - float(previous_smooth)
+                ) * FIREWORKS_FRAME_SMOOTHING
+
+            frame_ms = max(
+                FIREWORKS_MIN_FRAME_MS,
+                min(FIREWORKS_MAX_FRAME_MS, float(smoothed_ms)),
+            )
+            frame_step = int(round(frame_ms))
+
+            field = self._fireworks_time_field
+            if field is None:
+                field = view.getClass().getDeclaredField("lastUpdateTime")
+                field.setAccessible(True)
+                self._fireworks_time_field = field
+
+            # FireworksOverlay clamps large dt jumps to 16ms. Feeding it a
+            # filtered step keeps movement even during brief frame-time spikes.
+            field.setLong(view, now - frame_step)
+            self._fireworks_frame_state[key] = (now, frame_ms)
+            self._fireworks_draw_adjusted += 1
+
+            if len(self._fireworks_frame_state) > 4:
+                stale_before = now - 3000
+                for stale_key, state in list(self._fireworks_frame_state.items()):
+                    if int(state[0]) < stale_before:
+                        self._fireworks_frame_state.pop(stale_key, None)
+        except Exception:
+            self._fireworks_frame_filter_failed = True
+            self._diagnostic_stage = "Сглаживание кадров конфетти"
+            self._record_error(RuntimeError("Не удалось сгладить шаг анимации FireworksOverlay"))
+            self.logger.exception("Could not smooth FireworksOverlay frame timing")
+
     def _after_fireworks_start(self, param):
         self._fireworks_calls += 1
+        try:
+            key = int(self._java_system.identityHashCode(param.thisObject))
+            self._fireworks_frame_state.pop(key, None)
+        except Exception:
+            pass
         limit = (
             CAPTURE_INITIAL_PARTICLE_LIMIT
             if self._capture_mode_enabled()
@@ -1455,6 +1545,8 @@ class WinterBearSkinPlugin(BasePlugin):
             f"(скрыто {self._gift_timestamps_hidden}); "
             f"FireworksOverlay={self._fireworks_hooks} "
             f"(частиц удалено {self._particles_trimmed}); "
+            f"onDraw={self._fireworks_draw_hooks} "
+            f"(сглажено кадров {self._fireworks_draw_adjusted}); "
             f"StarGiftSheet.TopView={self._star_top_view_hooks}; SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
@@ -1477,8 +1569,8 @@ class WinterBearSkinPlugin(BasePlugin):
                 text="Режим съёмки подарков",
                 default=bool(self.get_setting(CAPTURE_MODE_SETTING, True)),
                 subtext=(
-                    "Меньше частиц и спокойнее конфетти. "
-                    "Сама анимация подарка остаётся без изменений."
+                    "Меньше частиц, плавнее шаг анимации и меньше рывков. "
+                    "Анимация самого подарка не изменяется."
                 ),
                 on_change=self._on_capture_mode_changed,
             ),
@@ -1514,6 +1606,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"ChatActionCell onDraw hooks/calls: {self._chat_action_draw_hooks}/{self._chat_action_draw_calls}\n"
             f"ChatUtils.shouldAddTimestamp hooks/calls/hidden: {self._gift_timestamp_hooks}/{self._gift_timestamp_calls}/{self._gift_timestamps_hidden}\n"
             f"FireworksOverlay hooks/calls/particles_trimmed: {self._fireworks_hooks}/{self._fireworks_calls}/{self._particles_trimmed}\n"
+            f"FireworksOverlay.onDraw hooks/calls/adjusted: {self._fireworks_draw_hooks}/{self._fireworks_draw_calls}/{self._fireworks_draw_adjusted}\n"
             f"Capture mode: {self._capture_mode_enabled()}\n"
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
