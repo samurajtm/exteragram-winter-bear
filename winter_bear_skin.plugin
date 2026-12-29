@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, приоритетная загрузка NFT и плавное появление снизу; конфетти без покадровых перехватов."
+__description__ = "Скины мишки, скрытие NFT-силуэта до декодирования изображения и плавное появление; конфетти без покадровых перехватов."
 __author__ = "samurajtm"
-__version__ = "2.31.0"
+__version__ = "2.32.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -1951,6 +1951,14 @@ class WinterBearSkinPlugin(BasePlugin):
             layout = param.thisObject
             receiver = self._read_field(layout, "imageReceiver")
             self._prioritize_unique_gift_receiver(receiver)
+            # Never let Telegram's generated NFT silhouette flash on screen.
+            # Keep this receiver transparent until its first decoded image is ready.
+            if receiver is not None:
+                try:
+                    receiver.setCurrentAlpha(0.0)
+                    receiver.invalidate()
+                except Exception:
+                    pass
         except Exception:
             self.logger.exception("Could not prepare the NFT receiver before its image is set")
 
@@ -2214,8 +2222,13 @@ class WinterBearSkinPlugin(BasePlugin):
             receiver_key = self._identity(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
             if state is not None and state.get("unique"):
-                # The first decoded NFT preview/image is the visible entrance
-                # point; don't wait for the animated TGS drawable to arrive.
+                # Reveal only after ImageReceiver has a decoded image. This
+                # prevents the generated silhouette/placeholder from flashing.
+                try:
+                    receiver.setCurrentAlpha(1.0)
+                    receiver.invalidate()
+                except Exception:
+                    pass
                 self._animate_unique_nft_entry(state)
 
             loaded_class = str(loaded.getClass().getName())
