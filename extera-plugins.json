@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Отключение preview/thumb-заглушек NFT и ограничение частиц конфетти до 36/56 без покадровых перехватов.",
+      "description": "Убран синхронный запуск конфетти из ChatActionCell.setMessageObject(); эффект запускается штатным callback анимации подарка Telegram. NFT preview-заглушки отключены.",
       "author": "samurajtm",
-      "version": "2.34.0",
+      "version": "2.35.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "d928a9dbe63e1f0b6cefa4bdef33c9b12262cd0caf2846fe00944a64e6a355b3",
-      "size": 134521,
-      "updated_at": "2026-12-29T11:04:00Z"
+      "sha256": "d3b4be039212e3727c975401ae4cb5bb920103ed5efa8cceed500c5483aebd2d",
+      "size": 132412,
+      "updated_at": "2026-12-29T12:00:00Z"
     }
   ]
 }
