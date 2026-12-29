@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, скрытие времени у подарков, сглаженная анимация и оптимизация конфетти."
+__description__ = "Скины мишки, скрытие времени у подарков и плавное циклическое конфетти снизу вверх."
 __author__ = "samurajtm"
-__version__ = "2.22.0"
+__version__ = "2.23.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -20,6 +20,7 @@ import gzip
 import json
 import os
 import re
+import random
 import threading
 import traceback
 import urllib.request
@@ -42,6 +43,7 @@ FIREWORKS_MIN_FRAME_MS = 6.0
 FIREWORKS_MAX_FRAME_MS = 17.0
 FIREWORKS_FRAME_SMOOTHING = 0.35
 CAPTURE_MODE_SETTING = "capture_mode"
+UPWARD_LOOP_SETTING = "upward_loop_test"
 GIFT_ACTION_PREFIXES = ("TL_messageActionGift", "TL_messageActionStarGift")
 GIFT_ACTION_EXACT = {"TL_messageActionPrizeStars"}
 ORIGINAL_BEAR_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/original_bear_5170233102089322756.tgs.b64"
@@ -84,6 +86,14 @@ class _BeforeHook(MethodHook):
 class WinterBearSkinPlugin(BasePlugin):
     def on_plugin_load(self):
         self._capture_mode = bool(self.get_setting(CAPTURE_MODE_SETTING, True))
+        self._upward_loop_mode = bool(self.get_setting(UPWARD_LOOP_SETTING, True))
+        self._fireworks_start_counts = {}
+        self._fireworks_fall_counts = {}
+        self._fireworks_particle_fields = None
+        self._fireworks_restarts = 0
+        self._fireworks_loop_restarting = False
+        self._fireworks_draw_after_hooks = 0
+        self._fireworks_draw_after_calls = 0
         self._fireworks_hooks = 0
         self._fireworks_calls = 0
         self._particles_trimmed = 0
@@ -232,6 +242,18 @@ class WinterBearSkinPlugin(BasePlugin):
     def _capture_mode_enabled(self):
         return bool(getattr(self, "_capture_mode", True))
 
+    def _on_upward_loop_changed(self, enabled):
+        enabled = bool(enabled)
+        self._upward_loop_mode = enabled
+        self.set_setting(UPWARD_LOOP_SETTING, enabled)
+        self.logger.info(
+            "Upward looping gift confetti %s",
+            "enabled" if enabled else "disabled",
+        )
+
+    def _upward_loop_enabled(self):
+        return bool(getattr(self, "_upward_loop_mode", True))
+
     def _install_gift_effect_hooks(self):
         fireworks_class = find_class(FIREWORKS_CLASS)
         if fireworks_class is None:
@@ -244,12 +266,24 @@ class WinterBearSkinPlugin(BasePlugin):
             start_method, after=self._after_fireworks_start
         ):
             hooks_installed += 1
+        self._install_before_hook(
+            FIREWORKS_CLASS,
+            "start",
+            self._before_fireworks_start,
+            "_fireworks_start_hooks",
+        )
 
         fall_method = get_method(FIREWORKS_CLASS, "startFall")
         if fall_method is not None and self.hook_method(
             fall_method, after=self._after_fireworks_fall
         ):
             hooks_installed += 1
+        self._install_before_hook(
+            FIREWORKS_CLASS,
+            "startFall",
+            self._before_fireworks_fall,
+            "_fireworks_fall_hooks",
+        )
 
         # Smooth FireworksOverlay's per-frame delta before its own onDraw()
         # reads lastUpdateTime. Cache the reflected field once, not every frame.
@@ -266,23 +300,25 @@ class WinterBearSkinPlugin(BasePlugin):
             self._before_fireworks_draw,
             "_fireworks_draw_hooks",
         )
-
-        particle_method = get_method(FIREWORKS_CLASS, "createParticle", "boolean")
-        if particle_method is not None and self.hook_method(
-            particle_method, after=self._after_create_particle
-        ):
-            hooks_installed += 1
+        self._install_hook(
+            FIREWORKS_CLASS,
+            "onDraw",
+            self._after_fireworks_draw,
+            "_fireworks_draw_after_hooks",
+        )
 
         self._fireworks_hooks = hooks_installed
         self.logger.info(
-            "Gift confetti optimization installed hooks=%s draw_hooks=%s capture_limits=%s/%s normal_limits=%s/%s capture_mode=%s",
+            "Gift confetti optimization installed hooks=%s draw_hooks=%s loop_draw_hooks=%s capture_limits=%s/%s normal_limits=%s/%s capture_mode=%s upward_loop=%s",
             hooks_installed,
             self._fireworks_draw_hooks,
+            self._fireworks_draw_after_hooks,
             CAPTURE_INITIAL_PARTICLE_LIMIT,
             CAPTURE_TOTAL_PARTICLE_LIMIT,
             INITIAL_PARTICLE_LIMIT,
             TOTAL_PARTICLE_LIMIT,
             self._capture_mode_enabled(),
+            self._upward_loop_enabled(),
         )
 
     def _trim_fireworks(self, overlay, limit):
@@ -354,62 +390,188 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(RuntimeError("Не удалось сгладить шаг анимации FireworksOverlay"))
             self.logger.exception("Could not smooth FireworksOverlay frame timing")
 
-    def _after_fireworks_start(self, param):
-        self._fireworks_calls += 1
+    def _before_fireworks_start(self, param):
         try:
-            key = int(self._java_system.identityHashCode(param.thisObject))
-            self._fireworks_frame_state.pop(key, None)
+            overlay = param.thisObject
+            key = int(self._java_system.identityHashCode(overlay))
+            particles = get_private_field(overlay, "particles")
+            self._fireworks_start_counts[key] = (
+                int(particles.size()) if particles is not None else 0
+            )
         except Exception:
             pass
+
+    def _before_fireworks_fall(self, param):
+        try:
+            overlay = param.thisObject
+            key = int(self._java_system.identityHashCode(overlay))
+            particles = get_private_field(overlay, "particles")
+            self._fireworks_fall_counts[key] = (
+                int(particles.size()) if particles is not None else 0
+            )
+        except Exception:
+            pass
+
+    def _fireworks_bounds(self, overlay):
+        width = int(overlay.getMeasuredWidth() or overlay.getWidth() or 0)
+        height = int(overlay.getMeasuredHeight() or overlay.getHeight() or 0)
+        if width <= 0 or height <= 0:
+            try:
+                parent = overlay.getParent()
+                width = max(width, int(parent.getWidth()))
+                height = max(height, int(parent.getHeight()))
+            except Exception:
+                pass
+        return width, height
+
+    def _get_fireworks_particle_fields(self, particle):
+        fields = self._fireworks_particle_fields
+        if fields is not None:
+            return fields
+        cls = particle.getClass()
+        names = ("typeSize", "x", "y", "moveX", "moveY", "side", "xFinished")
+        resolved = []
+        for name in names:
+            field = cls.getDeclaredField(name)
+            field.setAccessible(True)
+            resolved.append(field)
+        self._fireworks_particle_fields = tuple(resolved)
+        return self._fireworks_particle_fields
+
+    def _spawn_upward_particle(self, particle, index, width, height, fields):
+        size_field, x_field, y_field, move_x_field, move_y_field, side_field, x_finished_field = fields
+        AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
+        margin = float(AndroidUtilities.dp(12))
+        spread = min(width * 0.34, float(AndroidUtilities.dp(150)))
+        vertical_span = min(height * 0.16, float(AndroidUtilities.dp(130)))
+        left_side = random.random() < 0.5
+        drift = float(AndroidUtilities.dp(1)) * (0.35 + random.random() * 1.25)
+        if left_side:
+            x = margin + random.random() * max(margin, spread)
+            side = 0
+            move_x = drift
+        else:
+            x = width - margin - random.random() * max(margin, spread)
+            side = 1
+            move_x = -drift
+        y = height - margin - random.random() * max(
+            float(AndroidUtilities.dp(24)), vertical_span
+        )
+        upward_speed = float(AndroidUtilities.dp(4)) + (
+            float(AndroidUtilities.dp(4)) * (0.35 + (index % 7) * 0.08)
+        )
+        move_y = -upward_speed
+
+        x_field.setFloat(particle, float(x))
+        y_field.setFloat(particle, float(y))
+        move_x_field.setFloat(particle, float(move_x))
+        move_y_field.setFloat(particle, float(move_y))
+        side_field.setByte(particle, int(side))
+        x_finished_field.setByte(particle, 0)
+
+    def _tune_fireworks_particles(self, overlay, start_index=0):
+        particles = get_private_field(overlay, "particles")
+        if particles is None:
+            return
+        count = int(particles.size())
+        start = max(0, min(count, int(start_index)))
+        if start >= count:
+            return
+
+        fields = self._get_fireworks_particle_fields(particles.get(start))
+        size_field, x_field, y_field, move_x_field, move_y_field, side_field, x_finished_field = fields
+        capture_mode = self._capture_mode_enabled()
+        size_scale = (
+            CAPTURE_PARTICLE_SIZE_SCALE if capture_mode else PARTICLE_SIZE_SCALE
+        )
+        drift_scale = (
+            CAPTURE_PARTICLE_DRIFT_SCALE if capture_mode else PARTICLE_DRIFT_SCALE
+        )
+        width, height = self._fireworks_bounds(overlay)
+
+        for index in range(start, count):
+            particle = particles.get(index)
+            size = int(size_field.getByte(particle))
+            if size > 0:
+                size_field.setByte(
+                    particle, max(2, int(round(size * size_scale)))
+                )
+            if self._upward_loop_enabled() and width > 0 and height > 0:
+                self._spawn_upward_particle(particle, index, width, height, fields)
+            else:
+                move_x_field.setFloat(
+                    particle, float(move_x_field.getFloat(particle)) * drift_scale
+                )
+                move_y_field.setFloat(
+                    particle, float(move_y_field.getFloat(particle)) * drift_scale
+                )
+
+    def _after_fireworks_start(self, param):
+        self._fireworks_calls += 1
+        overlay = param.thisObject
+        try:
+            key = int(self._java_system.identityHashCode(overlay))
+            start_index = self._fireworks_start_counts.pop(key, 0)
+            self._fireworks_frame_state.pop(key, None)
+        except Exception:
+            start_index = 0
         limit = (
             CAPTURE_INITIAL_PARTICLE_LIMIT
             if self._capture_mode_enabled()
             else INITIAL_PARTICLE_LIMIT
         )
-        self._trim_fireworks(param.thisObject, limit)
+        self._trim_fireworks(overlay, limit)
+        try:
+            self._tune_fireworks_particles(overlay, start_index)
+        except Exception:
+            self.logger.exception("Could not tune the initial gift particles")
 
     def _after_fireworks_fall(self, param):
         self._fireworks_calls += 1
+        overlay = param.thisObject
+        try:
+            key = int(self._java_system.identityHashCode(overlay))
+            start_index = self._fireworks_fall_counts.pop(key, 0)
+        except Exception:
+            start_index = 0
         limit = (
             CAPTURE_TOTAL_PARTICLE_LIMIT
             if self._capture_mode_enabled()
             else TOTAL_PARTICLE_LIMIT
         )
-        self._trim_fireworks(param.thisObject, limit)
+        self._trim_fireworks(overlay, limit)
+        try:
+            self._tune_fireworks_particles(overlay, start_index)
+        except Exception:
+            self.logger.exception("Could not tune the second gift particle wave")
 
-    def _after_create_particle(self, param):
-        particle = param.getResult()
-        if particle is None:
+    def _after_fireworks_draw(self, param):
+        self._fireworks_draw_after_calls += 1
+        if not self._upward_loop_enabled() or self._fireworks_loop_restarting:
             return
         try:
-            capture_mode = self._capture_mode_enabled()
-            size_scale = (
-                CAPTURE_PARTICLE_SIZE_SCALE if capture_mode
-                else PARTICLE_SIZE_SCALE
-            )
-            drift_scale = (
-                CAPTURE_PARTICLE_DRIFT_SCALE if capture_mode
-                else PARTICLE_DRIFT_SCALE
-            )
+            overlay = param.thisObject
+            if overlay.getParent() is None:
+                return
+            particles = get_private_field(overlay, "particles")
+            if particles is None or int(particles.size()) != 0:
+                return
+            if bool(get_private_field(overlay, "started")):
+                return
 
-            size = int(get_private_field(particle, "typeSize") or 0)
-            if size > 0:
-                reduced_size = max(2, int(round(size * size_scale)))
-                byte_value = jclass("java.lang.Byte").valueOf(str(reduced_size))
-                set_private_field(particle, "typeSize", byte_value)
-
-            # Keep animation timing intact; reduce only particle drawing work
-            # and excessive horizontal/vertical drift.
-            float_class = jclass("java.lang.Float")
-            for field_name in ("moveX", "moveY"):
-                velocity = get_private_field(particle, field_name)
-                if velocity is not None:
-                    scaled = float(velocity) * drift_scale
-                    set_private_field(
-                        particle, field_name, float_class.valueOf(str(scaled))
-                    )
+            self._fireworks_loop_restarting = True
+            try:
+                with_stars = bool(get_private_field(overlay, "withStars", False))
+                overlay.start(with_stars)
+                self._fireworks_restarts += 1
+                self._last_event = (
+                    f"Конфетти снизу вверх повторено · цикл {self._fireworks_restarts}"
+                )
+            finally:
+                self._fireworks_loop_restarting = False
         except Exception:
-            self.logger.exception("Could not smooth a gift confetti particle")
+            self._fireworks_loop_restarting = False
+            self.logger.exception("Could not restart the upward gift confetti loop")
 
     def _install_gift_timestamp_hook(self):
         method = get_method(
@@ -552,7 +714,7 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             self._diagnostic_stage = "Загрузка исходной TGS-анимации"
             def load_tgs(url, label):
-                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.21.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.23.0"})
                 with urllib.request.urlopen(request, timeout=30) as response:
                     encoded = response.read(900000)
                 # The original asset is line-wrapped Base64; validate=True rejects CR/LF.
@@ -1547,6 +1709,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"(частиц удалено {self._particles_trimmed}); "
             f"onDraw={self._fireworks_draw_hooks} "
             f"(сглажено кадров {self._fireworks_draw_adjusted}); "
+            f"циклы={self._fireworks_restarts}; снизу вверх={self._upward_loop_enabled()}; "
             f"StarGiftSheet.TopView={self._star_top_view_hooks}; SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
@@ -1569,10 +1732,20 @@ class WinterBearSkinPlugin(BasePlugin):
                 text="Режим съёмки подарков",
                 default=bool(self.get_setting(CAPTURE_MODE_SETTING, True)),
                 subtext=(
-                    "Меньше частиц, плавнее шаг анимации и меньше рывков. "
+                    "Меньше частиц и более спокойное конфетти. "
                     "Анимация самого подарка не изменяется."
                 ),
                 on_change=self._on_capture_mode_changed,
+            ),
+            Switch(
+                key=UPWARD_LOOP_SETTING,
+                text="Тест: конфетти снизу вверх по кругу",
+                default=bool(self.get_setting(UPWARD_LOOP_SETTING, True)),
+                subtext=(
+                    "Частицы появляются снизу слева и справа, летят вверх, "
+                    "плавно опускаются и запускают следующий цикл."
+                ),
+                on_change=self._on_upward_loop_changed,
             ),
             Header(text="Диагностика"),
             Text(text="Этап", subtext=self._diagnostic_stage[:90]),
@@ -1607,6 +1780,9 @@ class WinterBearSkinPlugin(BasePlugin):
             f"ChatUtils.shouldAddTimestamp hooks/calls/hidden: {self._gift_timestamp_hooks}/{self._gift_timestamp_calls}/{self._gift_timestamps_hidden}\n"
             f"FireworksOverlay hooks/calls/particles_trimmed: {self._fireworks_hooks}/{self._fireworks_calls}/{self._particles_trimmed}\n"
             f"FireworksOverlay.onDraw hooks/calls/adjusted: {self._fireworks_draw_hooks}/{self._fireworks_draw_calls}/{self._fireworks_draw_adjusted}\n"
+            f"Циклический запуск hooks/calls: {self._fireworks_draw_after_hooks}/{self._fireworks_draw_after_calls}; "
+            f"повторено циклов: {self._fireworks_restarts}\n"
+            f"Тест снизу вверх: {self._upward_loop_enabled()}\n"
             f"Capture mode: {self._capture_mode_enabled()}\n"
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
