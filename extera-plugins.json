@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Скины мишки, скрытие времени у подарков, плавное появление конфетти, плашек и анимации подарков.",
+      "description": "Скины мишки, скрытие NFT-силуэта до декодирования изображения, плавное появление и оптимизированное конфетти.",
       "author": "samurajtm",
-      "version": "2.31.0",
+      "version": "2.32.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "6c9880620bfbc0036c428041797c709f37badcee4b30ba64053cd3d55972aa14",
-      "size": 132148,
-      "updated_at": "2026-12-29T10:31:26Z"
+      "sha256": "6803a37442b690004df01c391e75680f36a653cfe3c303be393be3f366cfa0f8",
+      "size": 132963,
+      "updated_at": "2026-12-29T14:00:00Z"
     }
   ]
 }
