@@ -2530,6 +2530,62 @@ class WinterBearSkinPlugin(BasePlugin):
             self.logger.exception("Could not start fireworks on the first real NFT frame")
             return False
 
+    def _reveal_unique_nft_first_frame(self, state, drawable, attempt=0):
+        """Wait until the original animated document has a decoded bitmap before revealing/effects."""
+        try:
+            if state is None or state.get("main_frame_ready"):
+                return False
+            cell = state.get("cell")
+            message = self._read_field(cell, "currentMessageObject")
+            if self._gift_sticker_message_token(message) != state.get("token"):
+                return False
+
+            receiver, _target, _kind, is_unique = self._gift_receiver_info(cell, message)
+            if not is_unique or receiver is None:
+                return False
+            if self._identity(receiver) != self._identity(state.get("receiver")):
+                return False
+
+            # Do not let a recycled cell's newly-bound drawable satisfy the previous gift.
+            active = receiver.getAnimation()
+            if active is None:
+                active = receiver.getLottieAnimation()
+            if active is not None and self._identity(active) != self._identity(drawable):
+                return False
+
+            drawable_class = str(drawable.getClass().getName())
+            if drawable_class.endswith(("AnimatedFileDrawable", "RLottieDrawable")):
+                try:
+                    frame_ready = bool(drawable.hasBitmap())
+                except Exception:
+                    frame_ready = False
+                if not frame_ready:
+                    if attempt < 120:
+                        run_on_ui_thread(
+                            lambda: self._reveal_unique_nft_first_frame(
+                                state, drawable, attempt + 1
+                            ),
+                            16,
+                        )
+                        return False
+                    self._gift_nft_entry_animation_failures += 1
+                    self.logger.warning(
+                        "NFT model decoder did not produce its first frame within 1920ms"
+                    )
+                    return False
+
+            state["main_frame_ready"] = True
+            self._animate_unique_nft_entry(state)
+            self._start_unique_gift_confetti(state)
+            self._nft_main_frame_loaded += 1
+            self._last_event = f"NFT: первый декодированный кадр готов ({self._nft_main_frame_loaded})"
+            return True
+        except Exception:
+            self._gift_nft_entry_animation_failures += 1
+            if self._gift_nft_entry_animation_failures <= 5:
+                self.logger.exception("Could not wait for the first decoded NFT frame")
+            return False
+
     def _after_gift_sticker_bitmap_loaded(self, param):
         self._gift_sticker_load_calls += 1
         try:
@@ -2570,16 +2626,16 @@ class WinterBearSkinPlugin(BasePlugin):
                     self._gift_sticker_fade_states.pop(receiver_key, None)
                     return
 
-                # Only now has the original model document entered ImageReceiver's main-image slot.
+                # TYPE_IMAGE confirms the original document is bound. Start its decoder,
+                # then wait for its first decoded bitmap before moving the card or launching confetti.
                 self._prioritize_unique_gift_receiver(receiver)
                 try:
+                    receiver.setAllowStartAnimation(True)
+                    receiver.setAutoRepeatCount(0)
                     receiver.startAnimation()
                 except Exception:
-                    pass
-                self._animate_unique_nft_entry(state)
-                self._start_unique_gift_confetti(state)
-                self._nft_main_frame_loaded += 1
-                self._last_event = f"NFT: основной кадр готов ({self._nft_main_frame_loaded})"
+                    self.logger.exception("Could not start the original NFT document animation")
+                self._reveal_unique_nft_first_frame(state, loaded, 0)
                 return
 
             loaded_class = str(loaded.getClass().getName())
