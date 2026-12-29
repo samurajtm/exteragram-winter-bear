@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление входящих подарков."
 __author__ = "samurajtm"
-__version__ = "2.25.0"
+__version__ = "2.26.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -32,12 +32,12 @@ FIREWORKS_CLASS = "org.telegram.ui.Components.FireworksOverlay"
 CHAT_UTILS_CLASS = "com.exteragram.messenger.utils.chats.ChatUtils"
 # Keep initial particles above FireworksOverlay's particlesCount / 2 threshold
 # (25 on low-end devices, 30 otherwise), or startFall() never runs.
-INITIAL_PARTICLE_LIMIT = 42
-TOTAL_PARTICLE_LIMIT = 54
+INITIAL_PARTICLE_LIMIT = 50
+TOTAL_PARTICLE_LIMIT = 64
 PARTICLE_SIZE_SCALE = 0.68
 PARTICLE_DRIFT_SCALE = 0.82
-CAPTURE_INITIAL_PARTICLE_LIMIT = 34
-CAPTURE_TOTAL_PARTICLE_LIMIT = 46
+CAPTURE_INITIAL_PARTICLE_LIMIT = 42
+CAPTURE_TOTAL_PARTICLE_LIMIT = 56
 CAPTURE_PARTICLE_SIZE_SCALE = 0.62
 CAPTURE_PARTICLE_DRIFT_SCALE = 0.76
 FIREWORKS_MIN_FRAME_MS = 6.0
@@ -113,6 +113,9 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_timestamp_hooks = 0
         self._gift_timestamp_calls = 0
         self._gift_timestamps_hidden = 0
+        self._gift_timestamp_insert_hooks = 0
+        self._gift_timestamp_insert_calls = 0
+        self._gift_timestamp_insert_hidden = 0
         self._states = {}
         self._price_cells = {}
         self._send_buttons = {}
@@ -452,7 +455,7 @@ class WinterBearSkinPlugin(BasePlugin):
         AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
         margin = float(AndroidUtilities.dp(12))
         spread = min(width * 0.34, float(AndroidUtilities.dp(150)))
-        vertical_span = min(height * 0.16, float(AndroidUtilities.dp(130)))
+        vertical_span = min(height * 0.22, float(AndroidUtilities.dp(170)))
         left_side = random.random() < 0.5
         drift = float(AndroidUtilities.dp(1)) * (0.35 + random.random() * 1.25)
         if left_side:
@@ -466,8 +469,18 @@ class WinterBearSkinPlugin(BasePlugin):
         y = height - margin - random.random() * max(
             float(AndroidUtilities.dp(24)), vertical_span
         )
-        upward_speed = float(AndroidUtilities.dp(4)) + (
-            float(AndroidUtilities.dp(4)) * (0.35 + (index % 7) * 0.08)
+
+        # FireworksOverlay applies upward deceleration of roughly 1/3 dp per
+        # frame. Calculate the launch velocity from the actual rise needed to
+        # reach the screen midpoint instead of using the old 5-7 dp impulse.
+        target_y = float(height) * 0.48
+        rise_distance = max(float(AndroidUtilities.dp(180)), float(y) - target_y)
+        upward_acceleration = float(AndroidUtilities.dp(1)) / 3.0
+        upward_speed = math.sqrt(2.0 * upward_acceleration * rise_distance)
+        upward_speed *= 1.10 + random.random() * 0.06
+        upward_speed = max(
+            float(AndroidUtilities.dp(10)),
+            min(float(AndroidUtilities.dp(28)), upward_speed),
         )
         move_y = -upward_speed
 
@@ -583,6 +596,15 @@ class WinterBearSkinPlugin(BasePlugin):
             self.logger.exception("Could not restart the upward gift confetti loop")
 
     def _install_gift_timestamp_hook(self):
+        # Hook the insertion point as a second line of defence: some gift
+        # service messages carry their gift text through currentEvent rather
+        # than a TL_messageAction* field, so the action-only check can miss them.
+        self._install_before_hook(
+            CHAT_UTILS_CLASS,
+            "addTimestamp",
+            self._before_gift_timestamp_insert,
+            "_gift_timestamp_insert_hooks",
+        )
         method = get_method(
             CHAT_UTILS_CLASS,
             "shouldAddTimestamp",
@@ -591,7 +613,7 @@ class WinterBearSkinPlugin(BasePlugin):
         )
         if method is None:
             self.logger.warning(
-                "ChatUtils.shouldAddTimestamp not found; gift times were left unchanged"
+                "ChatUtils.shouldAddTimestamp not found; addTimestamp fallback remains active"
             )
             return
         handle = self.hook_method(method, after=self._after_gift_timestamp_check)
@@ -599,31 +621,64 @@ class WinterBearSkinPlugin(BasePlugin):
             self._gift_timestamp_hooks = 1
             self.logger.info("Gift message timestamp suppression installed")
 
+    @staticmethod
+    def _is_gift_timestamp_text(text):
+        if text is None:
+            return False
+        try:
+            value = text.toString() if hasattr(text, "toString") else str(text)
+            value = str(value).lower().replace("ё", "е")
+        except Exception:
+            return False
+        return any(token in value for token in ("подар", "gift", "regalo", "cadeau", "geschenk"))
+
     def _is_gift_action(self, message):
         try:
             owner = self._read_field(message, "messageOwner")
-            action = self._read_field(owner, "action")
-            if action is None:
-                return False
-            class_name = str(action.getClass().getName()).rsplit(".", 1)[-1]
-            return (
-                class_name.startswith(GIFT_ACTION_PREFIXES)
-                or class_name in GIFT_ACTION_EXACT
+            candidates = (
+                self._read_field(owner, "action"),
+                self._read_field(message, "currentEvent"),
             )
+            for candidate in candidates:
+                if candidate is None:
+                    continue
+                class_name = str(candidate.getClass().getName()).rsplit(".", 1)[-1]
+                lowered = class_name.lower()
+                if (
+                    class_name.startswith(GIFT_ACTION_PREFIXES)
+                    or class_name in GIFT_ACTION_EXACT
+                    or "gift" in lowered
+                    or "prizestars" in lowered
+                ):
+                    return True
         except Exception:
             return False
+        return False
 
     def _after_gift_timestamp_check(self, param):
         self._gift_timestamp_calls += 1
         try:
             args = param.args
             message = args[0] if args is not None and len(args) else None
-            if self._is_gift_action(message):
+            source_text = args[1] if args is not None and len(args) > 1 else None
+            if self._is_gift_action(message) or self._is_gift_timestamp_text(source_text):
                 param.setResult(False)
                 self._gift_timestamps_hidden += 1
                 self._last_event = "Скрыта временная метка подарочного сообщения"
         except Exception:
             self.logger.exception("Could not suppress timestamp on a gift message")
+
+    def _before_gift_timestamp_insert(self, param):
+        self._gift_timestamp_insert_calls += 1
+        try:
+            args = param.args
+            source_text = args[0] if args is not None and len(args) else None
+            if self._is_gift_timestamp_text(source_text):
+                param.setResult(source_text)
+                self._gift_timestamp_insert_hidden += 1
+                self._last_event = "Убрана временная метка из текста подарочного сообщения"
+        except Exception:
+            self.logger.exception("Could not bypass gift timestamp insertion")
 
     def _record_error(self, error):
         self._last_error = f"{type(error).__name__}: {str(error).replace(chr(10), ' ')}"[:160]
@@ -1821,6 +1876,8 @@ class WinterBearSkinPlugin(BasePlugin):
             f"ChatActionCell.onDraw={self._chat_action_draw_hooks}; "
             f"ChatUtils.shouldAddTimestamp={self._gift_timestamp_hooks} "
             f"(скрыто {self._gift_timestamps_hidden}); "
+            f"ChatUtils.addTimestamp={self._gift_timestamp_insert_hooks} "
+            f"(срабатываний {self._gift_timestamp_insert_calls}, скрыто {self._gift_timestamp_insert_hidden}); "
             f"FireworksOverlay={self._fireworks_hooks} "
             f"(частиц удалено {self._particles_trimmed}); "
             f"onDraw={self._fireworks_draw_hooks} "
@@ -1894,6 +1951,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"ImageReceiver.setImageBitmap hooks/calls: {self._receiver_image_hooks}/{self._receiver_image_calls}\\n"
             f"ChatActionCell onDraw hooks/calls: {self._chat_action_draw_hooks}/{self._chat_action_draw_calls}\n"
             f"ChatUtils.shouldAddTimestamp hooks/calls/hidden: {self._gift_timestamp_hooks}/{self._gift_timestamp_calls}/{self._gift_timestamps_hidden}\n"
+            f"ChatUtils.addTimestamp hooks/calls/hidden: {self._gift_timestamp_insert_hooks}/{self._gift_timestamp_insert_calls}/{self._gift_timestamp_insert_hidden}\n"
             f"FireworksOverlay hooks/calls/particles_trimmed: {self._fireworks_hooks}/{self._fireworks_calls}/{self._particles_trimmed}\n"
             f"FireworksOverlay.onDraw hooks/calls/adjusted: {self._fireworks_draw_hooks}/{self._fireworks_draw_calls}/{self._fireworks_draw_adjusted}\n"
             f"Циклический запуск hooks/calls: {self._fireworks_draw_after_hooks}/{self._fireworks_draw_after_calls}; "
