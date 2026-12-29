@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, скрытие времени у подарков и плавное циклическое конфетти снизу вверх."
 __author__ = "samurajtm"
-__version__ = "2.23.0"
+__version__ = "2.24.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -22,6 +22,7 @@ import os
 import re
 import random
 import threading
+import time
 import traceback
 import urllib.request
 
@@ -42,6 +43,9 @@ CAPTURE_PARTICLE_DRIFT_SCALE = 0.76
 FIREWORKS_MIN_FRAME_MS = 6.0
 FIREWORKS_MAX_FRAME_MS = 17.0
 FIREWORKS_FRAME_SMOOTHING = 0.35
+GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS = 18
+GIFT_ENTRY_ANIMATION_DURATION_MS = 320
+GIFT_ENTRY_ANIMATION_START_SCALE = 0.965
 CAPTURE_MODE_SETTING = "capture_mode"
 UPWARD_LOOP_SETTING = "upward_loop_test"
 GIFT_ACTION_PREFIXES = ("TL_messageActionGift", "TL_messageActionStarGift")
@@ -114,6 +118,9 @@ class WinterBearSkinPlugin(BasePlugin):
         self._rare_cells = {}
         self._rare_top_views = {}
         self._chat_decorations = {}
+        self._gift_entry_animations = {}
+        self._gift_entry_animations_count = 0
+        self._gift_entry_animation_failures = 0
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
         self._download_in_progress = False
@@ -714,7 +721,7 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             self._diagnostic_stage = "Загрузка исходной TGS-анимации"
             def load_tgs(url, label):
-                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.23.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.24.0"})
                 with urllib.request.urlopen(request, timeout=30) as response:
                     encoded = response.read(900000)
                 # The original asset is line-wrapped Base64; validate=True rejects CR/LF.
@@ -1443,11 +1450,82 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
             self.logger.exception("Could not mark the bear as rare in StarGiftSheet")
 
+    def _reset_gift_entry_animation(self, cell):
+        try:
+            key = self._identity(cell)
+            state = self._gift_entry_animations.pop(key, None)
+            if state is None:
+                return
+            cell.animate().cancel()
+            cell.setAlpha(1.0)
+            cell.setScaleX(1.0)
+            cell.setScaleY(1.0)
+        except Exception:
+            pass
+
+    def _animate_gift_message_entry(self, cell, message):
+        if not self._is_gift_action(message):
+            self._reset_gift_entry_animation(cell)
+            return
+
+        owner = self._read_field(message, "messageOwner")
+        message_date = int(self._read_field(owner, "date", 0) or 0)
+        age_seconds = time.time() - message_date
+        if message_date <= 0 or age_seconds < -5 or age_seconds > GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS:
+            self._reset_gift_entry_animation(cell)
+            return
+
+        try:
+            key = self._identity(cell)
+            message_id = int(self._read_field(owner, "id", 0) or 0)
+            dialog_id = int(message.getDialogId())
+            token = (dialog_id, message_id, message_date)
+            previous = self._gift_entry_animations.get(key)
+            if previous is not None and previous.get("token") == token:
+                return
+
+            # A recycled ChatActionCell may still be midway through the previous
+            # gift's animation. Reset it before staging the new entry transition.
+            self._reset_gift_entry_animation(cell)
+
+            animator = cell.animate()
+            animator.cancel()
+            cell.setAlpha(0.0)
+            cell.setScaleX(GIFT_ENTRY_ANIMATION_START_SCALE)
+            cell.setScaleY(GIFT_ENTRY_ANIMATION_START_SCALE)
+
+            DecelerateInterpolator = jclass("android.view.animation.DecelerateInterpolator")
+            animator = cell.animate()
+            animator.alpha(1.0)
+            animator.scaleX(1.0)
+            animator.scaleY(1.0)
+            animator.setDuration(GIFT_ENTRY_ANIMATION_DURATION_MS)
+            animator.setInterpolator(DecelerateInterpolator(1.6))
+            animator.withLayer()
+            animator.start()
+
+            self._gift_entry_animations[key] = {"token": token, "view": cell}
+            self._gift_entry_animations_count += 1
+            if len(self._gift_entry_animations) > 64:
+                oldest_key = next(iter(self._gift_entry_animations))
+                self._gift_entry_animations.pop(oldest_key, None)
+        except Exception:
+            self._gift_entry_animation_failures += 1
+            self.logger.exception("Could not animate a newly arrived gift message")
+            try:
+                cell.animate().cancel()
+                cell.setAlpha(1.0)
+                cell.setScaleX(1.0)
+                cell.setScaleY(1.0)
+            except Exception:
+                pass
+
     def _after_chat_action(self, param):
         self._chat_action_calls += 1
         try:
             cell = param.thisObject
             message = self._read_field(cell, "currentMessageObject")
+            self._animate_gift_message_entry(cell, message)
             owner = self._read_field(message, "messageOwner")
             action = self._read_field(owner, "action")
             gift = self._read_field(action, "gift")
@@ -1699,6 +1777,7 @@ class WinterBearSkinPlugin(BasePlugin):
         details = (
             f"Каталог: {self._bear_catalog} · сообщения: {self._bear_messages} · "
             f"применено: {self._applied}\n"
+            f"Плавное появление подарков: {self._gift_entry_animations_count} · ошибок {self._gift_entry_animation_failures}\n"
             f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
@@ -1787,7 +1866,8 @@ class WinterBearSkinPlugin(BasePlugin):
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
             f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
-            f"Применено анимаций: {self._applied}; обновлений цены: {self._price_updates}\n"
+            f"Плавное появление подарков: {self._gift_entry_animations_count}; ошибок: {self._gift_entry_animation_failures}\n"
+            f"Применено скинов: {self._applied}; обновлений цены: {self._price_updates}\n"
             f"Загрузок TGS: {self._download_count}\n"
             f"Ошибка: {self._last_error}\n"
             f"Этап ошибки: {self._last_error_stage}\n"
@@ -1800,6 +1880,18 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
 
     def on_plugin_unload(self):
+        for state in list(self._gift_entry_animations.values()):
+            view = state.get("view")
+            if view is not None:
+                try:
+                    view.animate().cancel()
+                    view.setAlpha(1.0)
+                    view.setScaleX(1.0)
+                    view.setScaleY(1.0)
+                except Exception:
+                    pass
+        self._gift_entry_animations.clear()
+
         with self._lock:
             states = list(self._states.values())
             self._states.clear()
