@@ -2355,7 +2355,8 @@ class WinterBearSkinPlugin(BasePlugin):
         if not self._is_gift_action(message):
             return None
         try:
-            if bool(message.isOutOwner()):
+            # Keep the generic sticker fade incoming-only, but track newly sent unique NFTs too.
+            if bool(message.isOutOwner()) and not self._is_unique_star_gift(message):
                 return None
             owner = self._read_field(message, "messageOwner")
             message_date = int(self._read_field(owner, "date", 0) or 0)
@@ -2511,8 +2512,9 @@ class WinterBearSkinPlugin(BasePlugin):
             if bool(self._read_field(action, "refunded", False)):
                 # Refunded gifts already use Telegram's ordinary gift-sticker callback.
                 return False
-            if not bool(self._read_field(message, "wasUnread", False)):
-                return False
+            # Unique NFT cards have their own ImageReceiver and do not pass through
+            # Telegram's ordinary unread-TGS callback. The 18-second message token
+            # already guarantees this is a newly-created message, incoming or outgoing.
 
             activity = jclass("org.telegram.ui.LaunchActivity").instance
             if activity is None:
@@ -2521,7 +2523,8 @@ class WinterBearSkinPlugin(BasePlugin):
             if overlay is None:
                 return False
             overlay.start()
-            self._write_field(message, "wasUnread", False)
+            if bool(self._read_field(message, "wasUnread", False)):
+                self._write_field(message, "wasUnread", False)
             state["confetti_started"] = True
             self._nft_confetti_started += 1
             self._last_event = "NFT: основной кадр загружен; конфетти запущены синхронно"
