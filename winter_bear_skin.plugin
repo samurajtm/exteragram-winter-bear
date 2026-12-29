@@ -145,7 +145,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_entry_animation_failures = 0
         self._gift_sticker_fade_states = {}
         self._gift_nft_entry_animations = {}
-        self._nft_hidden_receivers = set()
+        self._nft_hidden_receivers = {}
         self._gift_nft_entry_animation_count = 0
         self._gift_nft_entry_animation_failures = 0
         self._gift_sticker_track_hooks = 0
@@ -1956,7 +1956,17 @@ class WinterBearSkinPlugin(BasePlugin):
             # Keep this receiver transparent until its first decoded image is ready.
             if receiver is not None:
                 try:
-                    self._nft_hidden_receivers.add(self._identity(receiver))
+                    receiver_key = self._identity(receiver)
+                    self._nft_hidden_receivers[receiver_key] = receiver
+                    if len(self._nft_hidden_receivers) > 96:
+                        stale_key = next(iter(self._nft_hidden_receivers))
+                        stale_receiver = self._nft_hidden_receivers.pop(stale_key, None)
+                        if stale_receiver is not None:
+                            try:
+                                stale_receiver.setCurrentAlpha(1.0)
+                                stale_receiver.invalidate()
+                            except Exception:
+                                pass
                     receiver.setCurrentAlpha(0.0)
                     receiver.invalidate()
                 except Exception:
@@ -2226,7 +2236,7 @@ class WinterBearSkinPlugin(BasePlugin):
             if receiver_key in self._nft_hidden_receivers:
                 # The decoded image is now available; reveal the receiver,
                 # never the generated silhouette used while it was loading.
-                self._nft_hidden_receivers.discard(receiver_key)
+                self._nft_hidden_receivers.pop(receiver_key, None)
                 try:
                     receiver.setCurrentAlpha(1.0)
                     receiver.invalidate()
@@ -2769,6 +2779,14 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
 
     def on_plugin_unload(self):
+        for receiver in list(self._nft_hidden_receivers.values()):
+            try:
+                receiver.setCurrentAlpha(1.0)
+                receiver.invalidate()
+            except Exception:
+                pass
+        self._nft_hidden_receivers.clear()
+
         for state in list(self._gift_entry_animations.values()):
             view = state.get("view")
             if view is not None:
