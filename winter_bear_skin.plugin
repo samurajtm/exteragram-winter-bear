@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление входящих подарков."
 __author__ = "samurajtm"
-__version__ = "2.27.0"
+__version__ = "2.28.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -46,6 +46,7 @@ FIREWORKS_FRAME_SMOOTHING = 0.35
 FIREWORKS_PARTICLE_FADE_IN_MS = 220
 GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS = 18
 GIFT_ENTRY_ANIMATION_DURATION_MS = 420
+GIFT_STICKER_FADE_IN_MS = 360
 GIFT_ENTRY_ANIMATION_START_SCALE = 0.985
 GIFT_ENTRY_ANIMATION_START_TRANSLATION_DP = 12
 CAPTURE_MODE_SETTING = "capture_mode"
@@ -141,6 +142,14 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_entry_last_bind = {}
         self._gift_entry_animations_count = 0
         self._gift_entry_animation_failures = 0
+        self._gift_sticker_fade_states = {}
+        self._gift_sticker_track_hooks = 0
+        self._gift_sticker_load_hooks = 0
+        self._gift_sticker_draw_hooks = 0
+        self._gift_sticker_load_calls = 0
+        self._gift_sticker_fade_started = 0
+        self._gift_sticker_fade_completed = 0
+        self._gift_sticker_fade_failures = 0
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
         self._download_in_progress = False
@@ -196,6 +205,26 @@ class WinterBearSkinPlugin(BasePlugin):
             "setMessageObject",
             self._after_chat_action,
             "_chat_action_hooks",
+        )
+        # Track the incoming gift before setMessageObject starts a possibly
+        # synchronous cache hit; then fade the actual RLottie sticker receiver.
+        self._install_before_hook(
+            "org.telegram.ui.Cells.ChatActionCell",
+            "setMessageObject",
+            self._before_chat_action_image_setup,
+            "_gift_sticker_track_hooks",
+        )
+        self._install_hook(
+            "org.telegram.messenger.ImageReceiver",
+            "setImageBitmapByKey",
+            self._after_gift_sticker_bitmap_loaded,
+            "_gift_sticker_load_hooks",
+        )
+        self._install_hook(
+            "org.telegram.messenger.ImageReceiver",
+            "draw",
+            self._after_gift_sticker_frame_draw,
+            "_gift_sticker_draw_hooks",
         )
         self._install_hook(
             "org.telegram.ui.Stars.StarGiftSheet$TopView",
@@ -1759,11 +1788,177 @@ class WinterBearSkinPlugin(BasePlugin):
             except Exception:
                 pass
 
+    def _gift_sticker_message_token(self, message):
+        if not self._is_gift_action(message):
+            return None
+        try:
+            if bool(message.isOutOwner()):
+                return None
+            owner = self._read_field(message, "messageOwner")
+            message_date = int(self._read_field(owner, "date", 0) or 0)
+            message_id = int(self._read_field(owner, "id", 0) or 0)
+            dialog_id = int(message.getDialogId())
+            age_seconds = time.time() - message_date
+            if (
+                message_date <= 0
+                or age_seconds < -5
+                or age_seconds > GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS
+            ):
+                return None
+            return (dialog_id, message_id, message_date)
+        except Exception:
+            return None
+
+    def _restore_gift_sticker_fade_state(self, state, reset_alpha=False):
+        if not state or not state.get("active"):
+            return
+        receiver = state.get("receiver")
+        if receiver is None:
+            return
+        try:
+            if reset_alpha:
+                receiver.setCurrentAlpha(1.0)
+            receiver.setCrossfadeDuration(
+                int(state.get("original_crossfade_duration", 150))
+            )
+            receiver.setManualAlphaAnimator(
+                bool(state.get("original_manual_alpha", False))
+            )
+            if reset_alpha:
+                receiver.invalidate()
+        except Exception:
+            self._gift_sticker_fade_failures += 1
+            if self._gift_sticker_fade_failures <= 3:
+                self.logger.exception("Could not restore a recycled gift sticker receiver")
+
+    def _track_gift_sticker_receiver(self, cell, message):
+        receiver = None
+        try:
+            receiver = cell.getPhotoImage()
+        except Exception:
+            pass
+        if receiver is None:
+            return
+
+        receiver_key = self._identity(receiver)
+        previous = self._gift_sticker_fade_states.get(receiver_key)
+        token = self._gift_sticker_message_token(message)
+        if previous is not None and previous.get("token") == token:
+            return
+
+        if previous is not None:
+            self._restore_gift_sticker_fade_state(previous, reset_alpha=True)
+            self._gift_sticker_fade_states.pop(receiver_key, None)
+
+        if token is None:
+            return
+
+        self._gift_sticker_fade_states[receiver_key] = {
+            "receiver": receiver,
+            "cell": cell,
+            "token": token,
+            "active": False,
+        }
+        if len(self._gift_sticker_fade_states) > 96:
+            oldest_key = next(iter(self._gift_sticker_fade_states))
+            oldest = self._gift_sticker_fade_states.pop(oldest_key, None)
+            self._restore_gift_sticker_fade_state(oldest, reset_alpha=True)
+
+    def _before_chat_action_image_setup(self, param):
+        try:
+            args = param.args
+            message = args[0] if args is not None and len(args) else None
+            self._track_gift_sticker_receiver(param.thisObject, message)
+        except Exception:
+            self.logger.exception("Could not register an incoming gift sticker receiver")
+
+    def _after_gift_sticker_bitmap_loaded(self, param):
+        self._gift_sticker_load_calls += 1
+        try:
+            try:
+                if not bool(param.getResult()):
+                    return
+            except Exception:
+                pass
+
+            receiver = param.thisObject
+            receiver_key = self._identity(receiver)
+            state = self._gift_sticker_fade_states.get(receiver_key)
+            if state is None or state.get("active"):
+                return
+
+            cell = state.get("cell")
+            message = self._read_field(cell, "currentMessageObject")
+            if self._gift_sticker_message_token(message) != state.get("token"):
+                self._gift_sticker_fade_states.pop(receiver_key, None)
+                return
+
+            try:
+                if self._identity(cell.getPhotoImage()) != receiver_key:
+                    self._gift_sticker_fade_states.pop(receiver_key, None)
+                    return
+            except Exception:
+                return
+
+            # Star gifts use RLottie/TGS. Ignore raster thumbnails and only
+            # start the image transition once the actual animated sticker exists.
+            if receiver.getLottieAnimation() is None:
+                return
+
+            original_duration = int(
+                self._read_field(receiver, "crossfadeDuration", 150)
+            )
+            original_manual = bool(
+                self._read_field(receiver, "manualAlphaAnimator", False)
+            )
+            state["original_crossfade_duration"] = original_duration
+            state["original_manual_alpha"] = original_manual
+            receiver.setManualAlphaAnimator(False)
+            receiver.setCrossfadeDuration(GIFT_STICKER_FADE_IN_MS)
+            receiver.setCurrentAlpha(0.0)
+            receiver.invalidate()
+            state["active"] = True
+            self._gift_sticker_fade_started += 1
+        except Exception:
+            self._gift_sticker_fade_failures += 1
+            if self._gift_sticker_fade_failures <= 5:
+                self.logger.exception("Could not start the incoming gift sticker fade")
+
+    def _after_gift_sticker_frame_draw(self, param):
+        try:
+            args = param.args
+            # Background-thread drawing uses a detached draw holder and must
+            # not mutate the live receiver's animation settings.
+            if args is not None and len(args) > 1 and args[1] is not None:
+                return
+            receiver = param.thisObject
+            receiver_key = self._identity(receiver)
+            state = self._gift_sticker_fade_states.get(receiver_key)
+            if state is None or not state.get("active"):
+                return
+
+            cell = state.get("cell")
+            message = self._read_field(cell, "currentMessageObject")
+            if self._gift_sticker_message_token(message) != state.get("token"):
+                self._restore_gift_sticker_fade_state(state, reset_alpha=True)
+                self._gift_sticker_fade_states.pop(receiver_key, None)
+                return
+
+            if float(receiver.getCurrentAlpha()) >= 0.999:
+                self._restore_gift_sticker_fade_state(state, reset_alpha=False)
+                self._gift_sticker_fade_states.pop(receiver_key, None)
+                self._gift_sticker_fade_completed += 1
+        except Exception:
+            self._gift_sticker_fade_failures += 1
+            if self._gift_sticker_fade_failures <= 5:
+                self.logger.exception("Could not finish the incoming gift sticker fade")
+
     def _after_chat_action(self, param):
         self._chat_action_calls += 1
         try:
             cell = param.thisObject
             message = self._read_field(cell, "currentMessageObject")
+            self._track_gift_sticker_receiver(cell, message)
             self._animate_gift_message_entry(cell, message)
             owner = self._read_field(message, "messageOwner")
             action = self._read_field(owner, "action")
@@ -2017,6 +2212,9 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Каталог: {self._bear_catalog} · сообщения: {self._bear_messages} · "
             f"применено: {self._applied}\n"
             f"Плавное появление входящих подарков: {self._gift_entry_animations_count} · ошибок {self._gift_entry_animation_failures}\n"
+            f"TGS подарков: хуки {self._gift_sticker_track_hooks}/{self._gift_sticker_load_hooks}/"
+            f"{self._gift_sticker_draw_hooks} · проявлено {self._gift_sticker_fade_completed} · "
+            f"ошибок {self._gift_sticker_fade_failures}\n"
             f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
@@ -2116,7 +2314,11 @@ class WinterBearSkinPlugin(BasePlugin):
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
             f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
-            f"Плавное появление входящих подарков: {self._gift_entry_animations_count}; ошибок: {self._gift_entry_animation_failures}\n"
+            f"Плавное появление входящих плашек: {self._gift_entry_animations_count}; ошибок: {self._gift_entry_animation_failures}\n"
+            f"Плавное появление TGS подарков hooks/load/start/complete/errors: "
+            f"{self._gift_sticker_track_hooks}/{self._gift_sticker_load_hooks}/"
+            f"{self._gift_sticker_load_calls}/{self._gift_sticker_fade_started}/"
+            f"{self._gift_sticker_fade_completed}/{self._gift_sticker_fade_failures}\n"
             f"Применено скинов: {self._applied}; обновлений цены: {self._price_updates}\n"
             f"Загрузок TGS: {self._download_count}\n"
             f"Ошибка: {self._last_error}\n"
