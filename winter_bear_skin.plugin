@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, оригинальная NFT-анимация без preview-силуэта и скрытие даты подарочных событий."
+__description__ = "Скины мишки, оригинальная NFT-анимация с сохранением реальной миниатюры и скрытие даты подарочных событий."
 __author__ = "samurajtm"
-__version__ = "2.42.0"
+__version__ = "2.43.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -2019,14 +2019,22 @@ class WinterBearSkinPlugin(BasePlugin):
             receiver.setAllowStartAnimation(True)
             receiver.setAllowStartLottieAnimation(True)
             receiver.setAllowDecodeSingleFrame(True)
-            receiver.setAutoRepeatCount(0)
+            # StarGiftUniqueActionLayout disables both animation repeat modes
+            # for ordinary (non-repost) gifts immediately before setGiftImage().
+            # Restore looping after its set() finishes; 1 enables native animated
+            # file playback and -1 lets RLottie repeat indefinitely.
+            receiver.setAutoRepeat(1)
+            receiver.setAutoRepeatCount(-1)
             receiver.setManualAlphaAnimator(False)
             receiver.setCrossfadeDuration(0)
             receiver.moveImageToFront()
             receiver.moveLottieToFront()
-            animation = receiver.getLottieAnimation()
+            animation = receiver.getAnimation()
             if animation is not None and not bool(animation.isRunning()):
                 animation.start()
+            lottie = receiver.getLottieAnimation()
+            if lottie is not None and not bool(lottie.isRunning()):
+                lottie.start()
             receiver.invalidate()
             self._star_unique_priority_updates += 1
             return True
@@ -2085,12 +2093,13 @@ class WinterBearSkinPlugin(BasePlugin):
             if args is None:
                 return
             if len(args) == 9:
-                args[2] = None
-                args[3] = None
+                # Keep Telegram's real document thumbnail while it fetches the
+                # full NFT. Only remove the generated SVG silhouette; removing
+                # thumbLocation too leaves the receiver blank during download.
                 args[4] = None
             elif len(args) == 11:
-                args[4] = None
-                args[5] = None
+                # 11-arg delegate: args[2:4] are the actual NFT document.
+                # Preserve args[4:6] (real thumb), remove only args[6] (SVG).
                 args[6] = None
             else:
                 return
