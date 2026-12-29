@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Сохранён штатный setGiftImage для оригинального NFT-документа; сохранена реальная миниатюра, удаляется только SVG-силуэт; включено воспроизведение WebM/AnimatedFileDrawable и TGS/RLottie.",
+      "description": "Оригинальная NFT-модель предварительно загружается с высоким приоритетом до отображения карточки; сохранены штатный документ, настоящая миниатюра и нативная анимация WebM/TGS.",
       "author": "samurajtm",
-      "version": "2.43.0",
+      "version": "2.44.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,8 +18,8 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "3e235746d28dc2560688fc5a6245ba2f78024b1d37300923f554c2abefbe8b25",
-      "size": 142176,
+      "sha256": "728937ef462e8c2664581077f3d9a6b0563d76a76e7c44f3e21d8cbe1ca9309f",
+      "size": 144063,
       "updated_at": "2026-12-29"
     }
   ]
