@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Отключение SVG-силуэта NFT с сохранением реальной миниатюры; конфетти на нативном Java-пути без Python-перехватов частиц.",
+      "description": "Отключение preview/thumb-заглушек NFT и ограничение частиц конфетти до 36/56 без покадровых перехватов.",
       "author": "samurajtm",
-      "version": "2.33.0",
+      "version": "2.34.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "2ee3ea4f2dd2a6a2ffc0d6089ef9a88990dd60daa88febd6ed27b70ed2897cfb",
-      "size": 132730,
-      "updated_at": "2026-12-29T10:52:00Z"
+      "sha256": "d928a9dbe63e1f0b6cefa4bdef33c9b12262cd0caf2846fe00944a64e6a355b3",
+      "size": 134521,
+      "updated_at": "2026-12-29T11:04:00Z"
     }
   ]
 }
