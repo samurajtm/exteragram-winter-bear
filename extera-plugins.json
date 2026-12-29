@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Скины мишки, скрытие времени у подарков, плавное циклическое конфетти и плавное появление подарочных сообщений.",
+      "description": "Скины мишки, скрытие времени у подарков, плавное конфетти и появление входящих подарков.",
       "author": "samurajtm",
-      "version": "2.24.0",
+      "version": "2.25.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "cbe68590ff4bbf681bb606f3e787b5351f24dfc36fb0da2f5232c5ea03817fb8",
-      "size": 91340,
-      "updated_at": "2026-12-29T04:52:11.222Z"
+      "sha256": "3951395d5426256c17c6b2de0ae16924aad8d2ca39c458794cb0a5707847657c",
+      "size": 93101,
+      "updated_at": "2026-12-29T00:00:00Z"
     }
   ]
 }
