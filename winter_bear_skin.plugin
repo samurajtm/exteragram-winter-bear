@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, отключение preview-заглушек NFT с сохранением полного документа и запуск конфетти штатным обработчиком Telegram без синхронного старта при привязке сообщения."
 __author__ = "samurajtm"
-__version__ = "2.36.0"
+__version__ = "2.37.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -96,6 +96,16 @@ class WinterBearSkinPlugin(BasePlugin):
         self._upward_loop_mode = bool(self.get_setting(UPWARD_LOOP_SETTING, False))
         self._fireworks_start_counts = {}
         self._fireworks_fall_counts = {}
+        self._fireworks_particle_pools = {}
+        self._fireworks_prewarming = set()
+        self._fireworks_layer_prepared = set()
+        self._fireworks_overlays = {}
+        self._fireworks_create_method = None
+        self._fireworks_load_stars_method = None
+        self._fireworks_prewarm_count = 0
+        self._fireworks_pool_hits = 0
+        self._fireworks_pool_misses = 0
+        self._fireworks_layer_hook = 0
         self._fireworks_particle_fields = None
         self._fireworks_particle_fade_birth = {}
         self._fireworks_particle_fade_active = {}
@@ -286,6 +296,7 @@ class WinterBearSkinPlugin(BasePlugin):
         # covers all gift actions without skipping the rest of message drawing.
         self._install_gift_timestamp_hook()
         self._install_gift_effect_hooks()
+        run_on_ui_thread(self._prewarm_current_fireworks_overlay)
 
         self._diagnostic_stage = "Хуки установлены"
         self._last_event = (
@@ -355,21 +366,32 @@ class WinterBearSkinPlugin(BasePlugin):
             self._java_system = jclass("java.lang.System")
             self._fireworks_start_counts = {}
             self._fireworks_fall_counts = {}
+            self._fireworks_particle_pools = {}
             start_method = get_method(FIREWORKS_CLASS, "start", "boolean")
             fall_method = get_method(FIREWORKS_CLASS, "startFall")
-            if start_method is None or fall_method is None:
-                raise RuntimeError("FireworksOverlay start(boolean)/startFall methods not found")
+            self._fireworks_create_method = get_method(FIREWORKS_CLASS, "createParticle", "boolean")
+            self._fireworks_load_stars_method = get_method(FIREWORKS_CLASS, "loadStarsDrawables")
+            stop_method = get_method(FIREWORKS_CLASS, "onStop")
+            layer_method = get_method("android.view.View", "setLayerType", "int", "android.graphics.Paint")
+            if start_method is None or fall_method is None or self._fireworks_create_method is None or stop_method is None or layer_method is None:
+                raise RuntimeError("FireworksOverlay start/startFall/createParticle/onStop or View.setLayerType not found")
             start_handle = self.hook_method(start_method, after=self._after_fireworks_start_light)
             fall_handle = self.hook_method(fall_method, after=self._after_fireworks_fall_light)
-            self._fireworks_hooks = int(bool(start_handle)) + int(bool(fall_handle))
+            create_handle = self.hook_method(self._fireworks_create_method, before=self._before_fireworks_create_particle)
+            stop_handle = self.hook_method(stop_method, after=self._after_fireworks_stop)
+            layer_handle = self.hook_method(layer_method, before=self._before_fireworks_layer_type)
+            self._fireworks_create_hooks = int(bool(create_handle))
+            self._fireworks_stop_hooks = int(bool(stop_handle))
+            self._fireworks_layer_hook = int(bool(layer_handle))
+            self._fireworks_hooks = int(bool(start_handle)) + int(bool(fall_handle)) + self._fireworks_create_hooks + self._fireworks_stop_hooks + self._fireworks_layer_hook
             self._fireworks_start_hooks = int(bool(start_handle))
             self._fireworks_fall_hooks = int(bool(fall_handle))
-            if self._fireworks_hooks != 2:
+            if self._fireworks_hooks != 5:
                 raise RuntimeError(
-                    f"FireworksOverlay hooks incomplete: {self._fireworks_hooks}/2"
+                    f"FireworksOverlay hooks incomplete: start/fall/create/stop/layer={self._fireworks_hooks}/5"
                 )
             self.logger.info(
-                "Gift confetti optimized: initial_limit=%s total_limit=%s draw_hooks=0",
+                "Gift confetti prewarm installed: pool_initial=60 pool_fall=30 initial_limit=%s total_limit=%s",
                 INITIAL_PARTICLE_LIMIT,
                 TOTAL_PARTICLE_LIMIT,
             )
@@ -380,6 +402,94 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = "Оптимизация конфетти"
             self._record_error(e)
             self.logger.exception("Could not install lightweight FireworksOverlay particle caps")
+
+    def _fireworks_overlay_key(self, overlay):
+        return int(self._java_system.identityHashCode(overlay))
+
+    def _before_fireworks_layer_type(self, param):
+        try:
+            view = param.thisObject
+            if str(view.getClass().getName()) != FIREWORKS_CLASS:
+                return
+            args = param.args
+            if args is not None and len(args) and int(args[0]) == 0:
+                param.setResult(None)
+        except Exception:
+            pass
+
+    def _before_fireworks_create_particle(self, param):
+        try:
+            overlay = param.thisObject
+            key = self._fireworks_overlay_key(overlay)
+            if key in self._fireworks_prewarming:
+                return
+            args = param.args
+            falling = bool(args[0]) if args is not None and len(args) else False
+            pool = self._fireworks_particle_pools.get(key)
+            if not pool:
+                self._fireworks_pool_misses += 1
+                return
+            bucket = pool["fall"] if falling else pool["initial"]
+            if not bucket:
+                self._fireworks_pool_misses += 1
+                return
+            param.setResult(bucket.pop())
+            self._fireworks_pool_hits += 1
+        except Exception:
+            self._fireworks_pool_misses += 1
+            self.logger.exception("Could not reuse a prewarmed confetti particle")
+
+    def _prewarm_fireworks_particles(self, overlay):
+        if overlay is None or self._fireworks_create_method is None:
+            return
+        try:
+            key = self._fireworks_overlay_key(overlay)
+            self._fireworks_overlays[key] = overlay
+            if key in self._fireworks_prewarming or bool(overlay.isStarted()):
+                return
+            width = int(overlay.getMeasuredWidth() or overlay.getWidth() or 0)
+            height = int(overlay.getMeasuredHeight() or overlay.getHeight() or 0)
+            if width <= 0 or height <= 0:
+                return
+            pool = self._fireworks_particle_pools.setdefault(key, {"initial": [], "fall": []})
+            self._fireworks_prewarming.add(key)
+            try:
+                while len(pool["initial"]) < 60:
+                    particle = self._fireworks_create_method.invoke(overlay, False)
+                    if particle is None:
+                        break
+                    pool["initial"].append(particle)
+                while len(pool["fall"]) < 30:
+                    particle = self._fireworks_create_method.invoke(overlay, True)
+                    if particle is None:
+                        break
+                    pool["fall"].append(particle)
+                if self._fireworks_load_stars_method is not None:
+                    self._fireworks_load_stars_method.invoke(overlay)
+                if key not in self._fireworks_layer_prepared:
+                    overlay.setLayerType(2, None)
+                    overlay.buildLayer()
+                    self._fireworks_layer_prepared.add(key)
+                self._fireworks_prewarm_count += 1
+                initial_count = len(pool["initial"])
+                fall_count = len(pool["fall"])
+                self._last_event = f"Конфетти подготовлено · частицы {initial_count}/{fall_count}"
+            finally:
+                self._fireworks_prewarming.discard(key)
+        except Exception:
+            self.logger.exception("Could not prewarm FireworksOverlay resources")
+
+    def _prewarm_current_fireworks_overlay(self):
+        try:
+            activity = jclass("org.telegram.ui.LaunchActivity").instance
+            if activity is not None:
+                self._prewarm_fireworks_particles(activity.getFireworksOverlay())
+        except Exception:
+            self.logger.exception("Could not find the active FireworksOverlay for prewarming")
+
+    def _after_fireworks_stop(self, param):
+        overlay = param.thisObject
+        run_on_ui_thread(lambda: self._prewarm_fireworks_particles(overlay))
 
     def _after_fireworks_start_light(self, param):
         try:
@@ -526,6 +636,13 @@ class WinterBearSkinPlugin(BasePlugin):
             keep = max(0, int(limit))
             if current > keep:
                 removed = current - keep
+                key = self._fireworks_overlay_key(overlay)
+                pool = self._fireworks_particle_pools.setdefault(key, {"initial": [], "fall": []})
+                bucket = pool["fall"] if int(limit) == TOTAL_PARTICLE_LIMIT else pool["initial"]
+                for index in range(keep, current):
+                    particle = particles.get(index)
+                    if particle is not None:
+                        bucket.append(particle)
                 particles.subList(keep, current).clear()
                 self._particles_trimmed += removed
         except Exception:
@@ -2357,6 +2474,9 @@ class WinterBearSkinPlugin(BasePlugin):
                 receiver = self._read_field(layout, "imageReceiver")
                 target_kind = "unique-gift-layout"
                 self._prioritize_unique_gift_receiver(receiver)
+                # Unique NFT model documents belong to Telegram, not the bear-skin system.
+                self._remove_skin_state(self._identity(target_view))
+                return
 
             if receiver is None:
                 return
@@ -2742,6 +2862,15 @@ class WinterBearSkinPlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self._nft_image_receivers.clear()
+        self._fireworks_particle_pools.clear()
+        self._fireworks_prewarming.clear()
+        self._fireworks_layer_prepared.clear()
+        for overlay in list(self._fireworks_overlays.values()):
+            try:
+                overlay.setLayerType(0, None)
+            except Exception:
+                pass
+        self._fireworks_overlays.clear()
 
         for state in list(self._gift_entry_animations.values()):
             view = state.get("view")
