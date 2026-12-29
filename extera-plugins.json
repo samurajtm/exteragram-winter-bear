@@ -10,7 +10,7 @@
       "name": "Winter Bear Skin",
       "description": "Убран синхронный запуск конфетти из ChatActionCell.setMessageObject(); эффект запускается штатным callback анимации подарка Telegram. NFT preview-заглушки отключены.",
       "author": "samurajtm",
-      "version": "2.35.0",
+      "version": "2.36.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "d3b4be039212e3727c975401ae4cb5bb920103ed5efa8cceed500c5483aebd2d",
-      "size": 132412,
-      "updated_at": "2026-12-29T12:00:00Z"
+      "sha256": "a2ee05b1bf86e31cbc332f5488f27846654ca4f57b065c82ae044f49b923a19f",
+      "size": 132717,
+      "updated_at": "2026-12-29"
     }
   ]
 }
