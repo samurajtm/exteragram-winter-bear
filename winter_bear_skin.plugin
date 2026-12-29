@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, отключение всех preview-заглушек NFT и ограничение частиц конфетти без покадровых хуков."
+__description__ = "Скины мишки, отключение preview-заглушек NFT и запуск конфетти штатным обработчиком Telegram без синхронного старта при привязке сообщения."
 __author__ = "samurajtm"
-__version__ = "2.34.0"
+__version__ = "2.35.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -159,9 +159,6 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_sticker_fade_failures = 0
         self._star_unique_layout_calls = 0
         self._star_unique_priority_updates = 0
-        self._gift_effects_started = 0
-        self._gift_effects_failures = 0
-        self._gift_effect_tokens = {}
         self._receiver_attach_calls = 0
         self._lock = threading.RLock()
         self._download_lock = threading.Lock()
@@ -1867,57 +1864,6 @@ class WinterBearSkinPlugin(BasePlugin):
             return None, cell, "chat-action", False
         return receiver, cell, "chat-action", False
 
-    def _message_is_new_incoming_star_gift(self, message):
-        try:
-            action = self._message_action(message)
-            if action is None:
-                return False
-            action_name = str(action.getClass().getName()).rsplit(".", 1)[-1]
-            if action_name not in (
-                "TL_messageActionStarGift",
-                "TL_messageActionStarGiftUnique",
-            ):
-                return False
-            if bool(self._read_field(action, "refunded", False)):
-                return False
-            if bool(message.isOutOwner()):
-                return False
-            if bool(self._read_field(message, "playedGiftAnimation", False)):
-                return False
-            return bool(self._read_field(message, "wasUnread", False))
-        except Exception:
-            return False
-
-    def _start_gift_effect_immediately(self, cell, message):
-        if not self._message_is_new_incoming_star_gift(message):
-            return False
-        token = self._gift_sticker_message_token(message)
-        if token is None:
-            return False
-        try:
-            if token in self._gift_effect_tokens:
-                self._write_field(message, "wasUnread", False)
-                return True
-            context = cell.getContext()
-            if not str(context.getClass().getName()).endswith("LaunchActivity"):
-                return False
-            overlay = context.getFireworksOverlay()
-            if overlay is None:
-                return False
-            # Start before Telegram begins waiting for the gift TGS download.
-            overlay.start()
-            self._write_field(message, "wasUnread", False)
-            self._gift_effect_tokens[token] = True
-            self._gift_effects_started += 1
-            if len(self._gift_effect_tokens) > 128:
-                self._gift_effect_tokens.pop(next(iter(self._gift_effect_tokens)))
-            return True
-        except Exception:
-            self._gift_effects_failures += 1
-            if self._gift_effects_failures <= 5:
-                self.logger.exception("Could not start gift confetti before the sticker download")
-            return False
-
     def _prioritize_unique_gift_receiver(self, receiver):
         if receiver is None:
             return False
@@ -2170,7 +2116,9 @@ class WinterBearSkinPlugin(BasePlugin):
             args = param.args
             message = args[0] if args is not None and len(args) else None
             cell = param.thisObject
-            self._start_gift_effect_immediately(cell, message)
+            # Let Telegram start FireworksOverlay from its native gift-animation callback.
+            # Calling overlay.start() here ran particle creation and hardware-layer
+            # promotion synchronously inside ChatActionCell.setMessageObject().
             self._track_gift_sticker_receiver(cell, message)
         except Exception:
             self.logger.exception("Could not register an incoming gift sticker receiver")
@@ -2661,8 +2609,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"{self._gift_sticker_draw_hooks} · проявлено {self._gift_sticker_fade_completed} · "
             f"ошибок {self._gift_sticker_fade_failures}\n"
             f"NFT receiver: хуки {self._star_unique_layout_before_hooks}/{self._star_unique_layout_hooks} · "
-            f"приоритетов {self._star_unique_priority_updates} · эффектов сразу {self._gift_effects_started} "
-            f"(ошибок {self._gift_effects_failures})\n"
+            f"приоритетов {self._star_unique_priority_updates} · конфетти запускает штатный callback Telegram\n"
             f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
@@ -2770,8 +2717,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"NFT layout hooks/binds/priority: "
             f"{self._star_unique_layout_before_hooks}/{self._star_unique_layout_hooks}/"
             f"{self._star_unique_layout_calls}/{self._star_unique_priority_updates}\n"
-            f"Immediate gift effects started/errors: "
-            f"{self._gift_effects_started}/{self._gift_effects_failures}\n"
+            f"Confetti start: native Telegram gift-animation callback (no setMessageObject pre-start)\n"
             f"ImageReceiver attach hooks/calls: "
             f"{self._receiver_attach_hooks}/{self._receiver_attach_calls}\n"
             f"Применено скинов: {self._applied}; обновлений цены: {self._price_updates}\n"
