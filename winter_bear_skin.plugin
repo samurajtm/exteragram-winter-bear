@@ -2,16 +2,16 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Отдельные анимированные скины мишки, редкая лента в карточках и локальная цена 50 ⭐."
 __author__ = "samurajtm"
-__version__ = "2.20.0"
+__version__ = "2.21.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
 __category__ = "media"
 
 from base_plugin import BasePlugin, MethodHook
-from hook_utils import find_class
+from hook_utils import find_class, get_method, get_private_field, set_private_field
 from java import jclass
-from ui.settings import Header, Selector, Text
+from ui.settings import Header, Selector, Switch, Text
 from android_utils import copy_to_clipboard, run_on_ui_thread
 import base64
 import copy
@@ -26,6 +26,19 @@ import urllib.request
 
 BEAR_GIFT_ID = 5170233102089322756
 DISPLAY_PRICE_STARS = 50
+FIREWORKS_CLASS = "org.telegram.ui.Components.FireworksOverlay"
+CHAT_UTILS_CLASS = "com.exteragram.messenger.utils.chats.ChatUtils"
+INITIAL_PARTICLE_LIMIT = 22
+TOTAL_PARTICLE_LIMIT = 30
+PARTICLE_SIZE_SCALE = 0.68
+PARTICLE_DRIFT_SCALE = 0.82
+CAPTURE_INITIAL_PARTICLE_LIMIT = 14
+CAPTURE_TOTAL_PARTICLE_LIMIT = 20
+CAPTURE_PARTICLE_SIZE_SCALE = 0.62
+CAPTURE_PARTICLE_DRIFT_SCALE = 0.76
+CAPTURE_MODE_SETTING = "capture_mode"
+GIFT_ACTION_PREFIXES = ("TL_messageActionGift", "TL_messageActionStarGift")
+GIFT_ACTION_EXACT = {"TL_messageActionPrizeStars"}
 ORIGINAL_BEAR_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/original_bear_5170233102089322756.tgs.b64"
 LEGACY_WINTER_URL = "https://raw.githubusercontent.com/samurajtm/exteragram-winter-bear/main/winter_bear_skin.tgs.b64"
 SKIN_FILES = {
@@ -65,6 +78,13 @@ class _BeforeHook(MethodHook):
 
 class WinterBearSkinPlugin(BasePlugin):
     def on_plugin_load(self):
+        self._capture_mode = bool(self.get_setting(CAPTURE_MODE_SETTING, True))
+        self._fireworks_hooks = 0
+        self._fireworks_calls = 0
+        self._particles_trimmed = 0
+        self._gift_timestamp_hooks = 0
+        self._gift_timestamp_calls = 0
+        self._gift_timestamps_hidden = 0
         self._states = {}
         self._price_cells = {}
         self._send_buttons = {}
@@ -90,9 +110,6 @@ class WinterBearSkinPlugin(BasePlugin):
         self._send_sheet_hooks = 0
         self._chat_action_draw_hooks = 0
         self._chat_action_draw_calls = 0
-        self._message_time_hooks = 0
-        self._message_time_calls = 0
-        self._message_time_hidden = 0
         self._receiver_image_hooks = 0
         self._receiver_image_calls = 0
         self._gift_cell_calls = 0
@@ -150,14 +167,10 @@ class WinterBearSkinPlugin(BasePlugin):
             self._before_chat_action_draw,
             "_chat_action_draw_hooks",
         )
-        # The timestamp is drawn by ChatMessageCell.drawTime, separately from
-        # the gift artwork in ChatActionCell. Skip only the time for our bear gift.
-        self._install_before_hook(
-            "org.telegram.ui.Cells.ChatMessageCell",
-            "drawTime",
-            self._before_chat_message_draw_time,
-            "_message_time_hooks",
-        )
+        # Decide timestamp visibility at the ExteraGram utility layer. This
+        # covers all gift actions without skipping the rest of message drawing.
+        self._install_gift_timestamp_hook()
+        self._install_gift_effect_hooks()
 
         self._diagnostic_stage = "Хуки установлены"
         self._last_event = (
@@ -193,6 +206,163 @@ class WinterBearSkinPlugin(BasePlugin):
             self._diagnostic_stage = f"Установка before {method_name}"
             self._record_error(e)
             self.logger.exception(f"Winter Bear: before-hook installation failed: {class_name}.{method_name}")
+
+    def _on_capture_mode_changed(self, enabled):
+        enabled = bool(enabled)
+        self._capture_mode = enabled
+        self.set_setting(CAPTURE_MODE_SETTING, enabled)
+        self.logger.info(
+            "Gift capture mode %s",
+            "enabled" if enabled else "disabled",
+        )
+
+    def _capture_mode_enabled(self):
+        return bool(getattr(self, "_capture_mode", True))
+
+    def _install_gift_effect_hooks(self):
+        fireworks_class = find_class(FIREWORKS_CLASS)
+        if fireworks_class is None:
+            self.logger.warning("FireworksOverlay not found; gift effects were left unchanged")
+            return
+
+        hooks_installed = 0
+        start_method = get_method(FIREWORKS_CLASS, "start", "boolean")
+        if start_method is not None and self.hook_method(
+            start_method, after=self._after_fireworks_start
+        ):
+            hooks_installed += 1
+
+        fall_method = get_method(FIREWORKS_CLASS, "startFall")
+        if fall_method is not None and self.hook_method(
+            fall_method, after=self._after_fireworks_fall
+        ):
+            hooks_installed += 1
+
+        particle_method = get_method(FIREWORKS_CLASS, "createParticle", "boolean")
+        if particle_method is not None and self.hook_method(
+            particle_method, after=self._after_create_particle
+        ):
+            hooks_installed += 1
+
+        self._fireworks_hooks = hooks_installed
+        self.logger.info(
+            "Gift confetti optimization installed hooks=%s capture_limits=%s/%s normal_limits=%s/%s capture_mode=%s",
+            hooks_installed,
+            CAPTURE_INITIAL_PARTICLE_LIMIT,
+            CAPTURE_TOTAL_PARTICLE_LIMIT,
+            INITIAL_PARTICLE_LIMIT,
+            TOTAL_PARTICLE_LIMIT,
+            self._capture_mode_enabled(),
+        )
+
+    def _trim_fireworks(self, overlay, limit):
+        try:
+            particles = get_private_field(overlay, "particles")
+            if particles is None:
+                return
+            current = int(particles.size())
+            keep = max(0, int(limit))
+            if current > keep:
+                removed = current - keep
+                particles.subList(keep, current).clear()
+                self._particles_trimmed += removed
+        except Exception:
+            self.logger.exception("Could not trim gift confetti particles")
+
+    def _after_fireworks_start(self, param):
+        self._fireworks_calls += 1
+        limit = (
+            CAPTURE_INITIAL_PARTICLE_LIMIT
+            if self._capture_mode_enabled()
+            else INITIAL_PARTICLE_LIMIT
+        )
+        self._trim_fireworks(param.thisObject, limit)
+
+    def _after_fireworks_fall(self, param):
+        self._fireworks_calls += 1
+        limit = (
+            CAPTURE_TOTAL_PARTICLE_LIMIT
+            if self._capture_mode_enabled()
+            else TOTAL_PARTICLE_LIMIT
+        )
+        self._trim_fireworks(param.thisObject, limit)
+
+    def _after_create_particle(self, param):
+        particle = param.getResult()
+        if particle is None:
+            return
+        try:
+            capture_mode = self._capture_mode_enabled()
+            size_scale = (
+                CAPTURE_PARTICLE_SIZE_SCALE if capture_mode
+                else PARTICLE_SIZE_SCALE
+            )
+            drift_scale = (
+                CAPTURE_PARTICLE_DRIFT_SCALE if capture_mode
+                else PARTICLE_DRIFT_SCALE
+            )
+
+            size = int(get_private_field(particle, "typeSize") or 0)
+            if size > 0:
+                reduced_size = max(2, int(round(size * size_scale)))
+                byte_value = jclass("java.lang.Byte").valueOf(str(reduced_size))
+                set_private_field(particle, "typeSize", byte_value)
+
+            # Keep animation timing intact; reduce only particle drawing work
+            # and excessive horizontal/vertical drift.
+            float_class = jclass("java.lang.Float")
+            for field_name in ("moveX", "moveY"):
+                velocity = get_private_field(particle, field_name)
+                if velocity is not None:
+                    scaled = float(velocity) * drift_scale
+                    set_private_field(
+                        particle, field_name, float_class.valueOf(str(scaled))
+                    )
+        except Exception:
+            self.logger.exception("Could not smooth a gift confetti particle")
+
+    def _install_gift_timestamp_hook(self):
+        method = get_method(
+            CHAT_UTILS_CLASS,
+            "shouldAddTimestamp",
+            "org.telegram.messenger.MessageObject",
+            "java.lang.CharSequence",
+        )
+        if method is None:
+            self.logger.warning(
+                "ChatUtils.shouldAddTimestamp not found; gift times were left unchanged"
+            )
+            return
+        handle = self.hook_method(method, after=self._after_gift_timestamp_check)
+        if handle:
+            self._gift_timestamp_hooks = 1
+            self.logger.info("Gift message timestamp suppression installed")
+
+    def _is_gift_action(self, message):
+        try:
+            owner = self._read_field(message, "messageOwner")
+            action = self._read_field(owner, "action")
+            if action is None:
+                return False
+            class_name = str(action.getClass().getName()).rsplit(".", 1)[-1]
+            return (
+                class_name.startswith(GIFT_ACTION_PREFIXES)
+                or class_name in GIFT_ACTION_EXACT
+            )
+        except Exception:
+            return False
+
+    def _after_gift_timestamp_check(self, param):
+        self._gift_timestamp_calls += 1
+        try:
+            args = param.args
+            message = args[0] if args is not None and len(args) else None
+            if self._is_gift_action(message):
+                param.setResult(False)
+                self._gift_timestamps_hidden += 1
+                self._last_event = "Скрыта временная метка подарочного сообщения"
+        except Exception:
+            self.logger.exception("Could not suppress timestamp on a gift message")
 
     def _record_error(self, error):
         self._last_error = f"{type(error).__name__}: {str(error).replace(chr(10), ' ')}"[:160]
@@ -292,7 +462,7 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             self._diagnostic_stage = "Загрузка исходной TGS-анимации"
             def load_tgs(url, label):
-                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.19.0"})
+                request = urllib.request.Request(url, headers={"User-Agent": "ExteraGram-Winter-Bear/2.21.0"})
                 with urllib.request.urlopen(request, timeout=30) as response:
                     encoded = response.read(900000)
                 # The original asset is line-wrapped Base64; validate=True rejects CR/LF.
@@ -965,29 +1135,6 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
             self.logger.exception("Could not enforce rare ribbon immediately before ChatActionCell drawing")
 
-    def _before_chat_message_draw_time(self, param):
-        self._message_time_calls += 1
-        try:
-            cell = param.thisObject
-            message = self._read_field(cell, "currentMessageObject")
-            if message is None:
-                return
-            owner = self._read_field(message, "messageOwner")
-            action = self._read_field(owner, "action")
-            gift = self._read_field(action, "gift")
-            if self._gift_id(gift) != BEAR_GIFT_ID:
-                return
-
-            # drawTime() is a dedicated rendering method, so skipping it leaves
-            # the gift card, service text, buttons and all ordinary message times intact.
-            param.setResult(None)
-            self._message_time_hidden += 1
-            self._last_event = "Время скрыто у сообщения с подарком-медвежонком"
-        except Exception as e:
-            self._diagnostic_stage = "Скрытие времени у подарка"
-            self._record_error(e)
-            self.logger.exception("Could not hide timestamp on the bear gift message")
-
     def _restore_chat_decoration(self, decoration):
         cell = decoration.get("cell")
         if cell is None:
@@ -1304,8 +1451,10 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
             f"ChatActionCell.onDraw={self._chat_action_draw_hooks}; "
-            f"ChatMessageCell.drawTime={self._message_time_hooks} "
-            f"(скрыто {self._message_time_hidden}); "
+            f"ChatUtils.shouldAddTimestamp={self._gift_timestamp_hooks} "
+            f"(скрыто {self._gift_timestamps_hidden}); "
+            f"FireworksOverlay={self._fireworks_hooks} "
+            f"(частиц удалено {self._particles_trimmed}); "
             f"StarGiftSheet.TopView={self._star_top_view_hooks}; SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
@@ -1321,6 +1470,17 @@ class WinterBearSkinPlugin(BasePlugin):
             Text(
                 text="Скины сохраняются отдельно",
                 subtext="У каждого варианта собственный TGS-файл: Новый год, зима, 3 варианта Гринвича и оригинал.",
+            ),
+            Header(text="Оптимизация подарков"),
+            Switch(
+                key=CAPTURE_MODE_SETTING,
+                text="Режим съёмки подарков",
+                default=bool(self.get_setting(CAPTURE_MODE_SETTING, True)),
+                subtext=(
+                    "Меньше частиц и спокойнее конфетти. "
+                    "Сама анимация подарка остаётся без изменений."
+                ),
+                on_change=self._on_capture_mode_changed,
             ),
             Header(text="Диагностика"),
             Text(text="Этап", subtext=self._diagnostic_stage[:90]),
@@ -1352,7 +1512,9 @@ class WinterBearSkinPlugin(BasePlugin):
             f"ChatActionCell hooks/calls: {self._chat_action_hooks}/{self._chat_action_calls}\n"
             f"ImageReceiver.setImageBitmap hooks/calls: {self._receiver_image_hooks}/{self._receiver_image_calls}\\n"
             f"ChatActionCell onDraw hooks/calls: {self._chat_action_draw_hooks}/{self._chat_action_draw_calls}\n"
-            f"ChatMessageCell.drawTime hooks/calls/hidden: {self._message_time_hooks}/{self._message_time_calls}/{self._message_time_hidden}\n"
+            f"ChatUtils.shouldAddTimestamp hooks/calls/hidden: {self._gift_timestamp_hooks}/{self._gift_timestamp_calls}/{self._gift_timestamps_hidden}\n"
+            f"FireworksOverlay hooks/calls/particles_trimmed: {self._fireworks_hooks}/{self._fireworks_calls}/{self._particles_trimmed}\n"
+            f"Capture mode: {self._capture_mode_enabled()}\n"
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
             f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
