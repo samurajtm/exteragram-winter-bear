@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, отключение preview-заглушек NFT с сохранением полного документа и запуск конфетти штатным обработчиком Telegram без синхронного старта при привязке сообщения."
 __author__ = "samurajtm"
-__version__ = "2.37.0"
+__version__ = "2.38.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -106,6 +106,8 @@ class WinterBearSkinPlugin(BasePlugin):
         self._fireworks_pool_hits = 0
         self._fireworks_pool_misses = 0
         self._fireworks_layer_hook = 0
+        self._fireworks_unloading = False
+        self._launch_resume_hooks = 0
         self._fireworks_particle_fields = None
         self._fireworks_particle_fade_birth = {}
         self._fireworks_particle_fade_active = {}
@@ -296,6 +298,12 @@ class WinterBearSkinPlugin(BasePlugin):
         # covers all gift actions without skipping the rest of message drawing.
         self._install_gift_timestamp_hook()
         self._install_gift_effect_hooks()
+        self._install_hook(
+            "org.telegram.ui.LaunchActivity",
+            "onResume",
+            self._after_launch_activity_resumed,
+            "_launch_resume_hooks",
+        )
         run_on_ui_thread(self._prewarm_current_fireworks_overlay)
 
         self._diagnostic_stage = "Хуки установлены"
@@ -409,7 +417,7 @@ class WinterBearSkinPlugin(BasePlugin):
     def _before_fireworks_layer_type(self, param):
         try:
             view = param.thisObject
-            if str(view.getClass().getName()) != FIREWORKS_CLASS:
+            if self._fireworks_unloading or str(view.getClass().getName()) != FIREWORKS_CLASS:
                 return
             args = param.args
             if args is not None and len(args) and int(args[0]) == 0:
@@ -422,6 +430,10 @@ class WinterBearSkinPlugin(BasePlugin):
             overlay = param.thisObject
             key = self._fireworks_overlay_key(overlay)
             if key in self._fireworks_prewarming:
+                return
+            # The reusable pool is for ordinary gift confetti only. Preserve
+            # the native star/Valentine particle variants unchanged.
+            if bool(self._read_field(overlay, "withStars", False)) or bool(self._read_field(overlay, "isFebruary14", False)):
                 return
             args = param.args
             falling = bool(args[0]) if args is not None and len(args) else False
@@ -490,6 +502,10 @@ class WinterBearSkinPlugin(BasePlugin):
     def _after_fireworks_stop(self, param):
         overlay = param.thisObject
         run_on_ui_thread(lambda: self._prewarm_fireworks_particles(overlay))
+
+    def _after_launch_activity_resumed(self, param):
+        activity = param.thisObject
+        run_on_ui_thread(lambda: self._prewarm_fireworks_particles(activity.getFireworksOverlay()))
 
     def _after_fireworks_start_light(self, param):
         try:
@@ -2861,6 +2877,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
 
     def on_plugin_unload(self):
+        self._fireworks_unloading = True
         self._nft_image_receivers.clear()
         self._fireworks_particle_pools.clear()
         self._fireworks_prewarming.clear()
