@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, скрытие времени у подарков и плавное циклическое конфетти снизу вверх."
+__description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление входящих подарков."
 __author__ = "samurajtm"
-__version__ = "2.24.0"
+__version__ = "2.25.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -44,8 +44,9 @@ FIREWORKS_MIN_FRAME_MS = 6.0
 FIREWORKS_MAX_FRAME_MS = 17.0
 FIREWORKS_FRAME_SMOOTHING = 0.35
 GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS = 18
-GIFT_ENTRY_ANIMATION_DURATION_MS = 320
-GIFT_ENTRY_ANIMATION_START_SCALE = 0.965
+GIFT_ENTRY_ANIMATION_DURATION_MS = 420
+GIFT_ENTRY_ANIMATION_START_SCALE = 0.985
+GIFT_ENTRY_ANIMATION_START_TRANSLATION_DP = 12
 CAPTURE_MODE_SETTING = "capture_mode"
 UPWARD_LOOP_SETTING = "upward_loop_test"
 GIFT_ACTION_PREFIXES = ("TL_messageActionGift", "TL_messageActionStarGift")
@@ -119,6 +120,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._rare_top_views = {}
         self._chat_decorations = {}
         self._gift_entry_animations = {}
+        self._gift_entry_last_bind = {}
         self._gift_entry_animations_count = 0
         self._gift_entry_animation_failures = 0
         self._lock = threading.RLock()
@@ -1460,47 +1462,69 @@ class WinterBearSkinPlugin(BasePlugin):
             cell.setAlpha(1.0)
             cell.setScaleX(1.0)
             cell.setScaleY(1.0)
+            cell.setTranslationY(0.0)
         except Exception:
             pass
 
     def _animate_gift_message_entry(self, cell, message):
+        key = self._identity(cell)
         if not self._is_gift_action(message):
+            self._gift_entry_last_bind[key] = None
             self._reset_gift_entry_animation(cell)
             return
 
         owner = self._read_field(message, "messageOwner")
         message_date = int(self._read_field(owner, "date", 0) or 0)
+        message_id = int(self._read_field(owner, "id", 0) or 0)
+        try:
+            dialog_id = int(message.getDialogId())
+        except Exception:
+            dialog_id = 0
+        token = (dialog_id, message_id, message_date)
+
+        # setMessageObject may run repeatedly while Telegram measures or redraws
+        # the same row. Animate only when this cell is actually bound to a new ID.
+        previous_token = self._gift_entry_last_bind.get(key)
+        self._gift_entry_last_bind[key] = token
+        if previous_token == token:
+            return
+
+        # The sender's device should not animate its outgoing bubble. This is
+        # specifically the receiving-side entrance transition.
+        try:
+            if bool(message.isOutOwner()):
+                self._reset_gift_entry_animation(cell)
+                return
+        except Exception:
+            self._reset_gift_entry_animation(cell)
+            return
+
         age_seconds = time.time() - message_date
         if message_date <= 0 or age_seconds < -5 or age_seconds > GIFT_ENTRY_ANIMATION_MAX_AGE_SECONDS:
             self._reset_gift_entry_animation(cell)
             return
 
         try:
-            key = self._identity(cell)
-            message_id = int(self._read_field(owner, "id", 0) or 0)
-            dialog_id = int(message.getDialogId())
-            token = (dialog_id, message_id, message_date)
-            previous = self._gift_entry_animations.get(key)
-            if previous is not None and previous.get("token") == token:
-                return
-
             # A recycled ChatActionCell may still be midway through the previous
-            # gift's animation. Reset it before staging the new entry transition.
+            # row's transition. Cancel it and restore transforms before staging.
             self._reset_gift_entry_animation(cell)
-
-            animator = cell.animate()
-            animator.cancel()
+            cell.animate().cancel()
             cell.setAlpha(0.0)
             cell.setScaleX(GIFT_ENTRY_ANIMATION_START_SCALE)
             cell.setScaleY(GIFT_ENTRY_ANIMATION_START_SCALE)
 
+            AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
+            cell.setTranslationY(
+                float(AndroidUtilities.dp(GIFT_ENTRY_ANIMATION_START_TRANSLATION_DP))
+            )
             DecelerateInterpolator = jclass("android.view.animation.DecelerateInterpolator")
             animator = cell.animate()
             animator.alpha(1.0)
             animator.scaleX(1.0)
             animator.scaleY(1.0)
+            animator.translationY(0.0)
             animator.setDuration(GIFT_ENTRY_ANIMATION_DURATION_MS)
-            animator.setInterpolator(DecelerateInterpolator(1.6))
+            animator.setInterpolator(DecelerateInterpolator(1.8))
             animator.withLayer()
             animator.start()
 
@@ -1508,15 +1532,28 @@ class WinterBearSkinPlugin(BasePlugin):
             self._gift_entry_animations_count += 1
             if len(self._gift_entry_animations) > 64:
                 oldest_key = next(iter(self._gift_entry_animations))
-                self._gift_entry_animations.pop(oldest_key, None)
+                stale = self._gift_entry_animations.pop(oldest_key, None)
+                if stale is not None:
+                    stale_view = stale.get("view")
+                    if stale_view is not None:
+                        stale_view.animate().cancel()
+                        stale_view.setAlpha(1.0)
+                        stale_view.setScaleX(1.0)
+                        stale_view.setScaleY(1.0)
+                        stale_view.setTranslationY(0.0)
+
+            if len(self._gift_entry_last_bind) > 128:
+                oldest_key = next(iter(self._gift_entry_last_bind))
+                self._gift_entry_last_bind.pop(oldest_key, None)
         except Exception:
             self._gift_entry_animation_failures += 1
-            self.logger.exception("Could not animate a newly arrived gift message")
+            self.logger.exception("Could not animate a newly received gift message")
             try:
                 cell.animate().cancel()
                 cell.setAlpha(1.0)
                 cell.setScaleX(1.0)
                 cell.setScaleY(1.0)
+                cell.setTranslationY(0.0)
             except Exception:
                 pass
 
@@ -1777,7 +1814,7 @@ class WinterBearSkinPlugin(BasePlugin):
         details = (
             f"Каталог: {self._bear_catalog} · сообщения: {self._bear_messages} · "
             f"применено: {self._applied}\n"
-            f"Плавное появление подарков: {self._gift_entry_animations_count} · ошибок {self._gift_entry_animation_failures}\n"
+            f"Плавное появление входящих подарков: {self._gift_entry_animations_count} · ошибок {self._gift_entry_animation_failures}\n"
             f"Вариант: {SKIN_CHOICES[self._selected_skin]}\n"
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
@@ -1866,7 +1903,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
             f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
-            f"Плавное появление подарков: {self._gift_entry_animations_count}; ошибок: {self._gift_entry_animation_failures}\n"
+            f"Плавное появление входящих подарков: {self._gift_entry_animations_count}; ошибок: {self._gift_entry_animation_failures}\n"
             f"Применено скинов: {self._applied}; обновлений цены: {self._price_updates}\n"
             f"Загрузок TGS: {self._download_count}\n"
             f"Ошибка: {self._last_error}\n"
@@ -1888,9 +1925,11 @@ class WinterBearSkinPlugin(BasePlugin):
                     view.setAlpha(1.0)
                     view.setScaleX(1.0)
                     view.setScaleY(1.0)
+                    view.setTranslationY(0.0)
                 except Exception:
                     pass
         self._gift_entry_animations.clear()
+        self._gift_entry_last_bind.clear()
 
         with self._lock:
             states = list(self._states.values())
