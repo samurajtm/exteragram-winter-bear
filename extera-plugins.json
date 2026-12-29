@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Скины Telegram-мишки, локальная цена 50 ⭐, скрытие времени во всех подарочных сообщениях и оптимизация конфетти.",
+      "description": "Скины мишки, скрытие времени у подарков, плавное циклическое конфетти и плавное появление подарочных сообщений.",
       "author": "samurajtm",
-      "version": "2.21.0",
+      "version": "2.24.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "8717b616e76257a7ddab052f7917e405c8a2af0344a2f5201a8b6b90bfe22edf",
-      "size": 75750,
-      "updated_at": "2026-12-04T20:30:00Z"
+      "sha256": "cbe68590ff4bbf681bb606f3e787b5351f24dfc36fb0da2f5232c5ea03817fb8",
+      "size": 91340,
+      "updated_at": "2026-12-29T04:52:11.222Z"
     }
   ]
 }
