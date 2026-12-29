@@ -145,6 +145,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_entry_animation_failures = 0
         self._gift_sticker_fade_states = {}
         self._gift_nft_entry_animations = {}
+        self._nft_hidden_receivers = set()
         self._gift_nft_entry_animation_count = 0
         self._gift_nft_entry_animation_failures = 0
         self._gift_sticker_track_hooks = 0
@@ -1955,6 +1956,7 @@ class WinterBearSkinPlugin(BasePlugin):
             # Keep this receiver transparent until its first decoded image is ready.
             if receiver is not None:
                 try:
+                    self._nft_hidden_receivers.add(self._identity(receiver))
                     receiver.setCurrentAlpha(0.0)
                     receiver.invalidate()
                 except Exception:
@@ -2221,14 +2223,16 @@ class WinterBearSkinPlugin(BasePlugin):
 
             receiver_key = self._identity(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
-            if state is not None and state.get("unique"):
-                # Reveal only after ImageReceiver has a decoded image. This
-                # prevents the generated silhouette/placeholder from flashing.
+            if receiver_key in self._nft_hidden_receivers:
+                # The decoded image is now available; reveal the receiver,
+                # never the generated silhouette used while it was loading.
+                self._nft_hidden_receivers.discard(receiver_key)
                 try:
                     receiver.setCurrentAlpha(1.0)
                     receiver.invalidate()
                 except Exception:
                     pass
+            if state is not None and state.get("unique"):
                 self._animate_unique_nft_entry(state)
 
             loaded_class = str(loaded.getClass().getName())
