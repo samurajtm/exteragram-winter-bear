@@ -8,9 +8,9 @@
     {
       "id": "winter_bear_skin",
       "name": "Winter Bear Skin",
-      "description": "Скины мишки, скрытие NFT-силуэта до декодирования изображения, плавное появление и оптимизированное конфетти.",
+      "description": "Отключение SVG-силуэта NFT с сохранением реальной миниатюры; конфетти на нативном Java-пути без Python-перехватов частиц.",
       "author": "samurajtm",
-      "version": "2.32.0",
+      "version": "2.33.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -18,9 +18,9 @@
         "media"
       ],
       "file": "winter_bear_skin.plugin",
-      "sha256": "89700a4dab194f37ac5625d7d4c926622f17a08aa131fc2d16e12afd6a0d328e",
-      "size": 133804,
-      "updated_at": "2026-12-29T14:10:00Z"
+      "sha256": "2ee3ea4f2dd2a6a2ffc0d6089ef9a88990dd60daa88febd6ed27b70ed2897cfb",
+      "size": 132730,
+      "updated_at": "2026-12-29T10:52:00Z"
     }
   ]
 }
