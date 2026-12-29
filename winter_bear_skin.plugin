@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Скины мишки, отключение preview-заглушек NFT с сохранением полного документа и запуск конфетти штатным обработчиком Telegram без синхронного старта при привязке сообщения."
 __author__ = "samurajtm"
-__version__ = "2.39.0"
+__version__ = "2.40.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -1966,8 +1966,9 @@ class WinterBearSkinPlugin(BasePlugin):
             action = self._message_action(message)
             if action is None:
                 return False
-            name = str(action.getClass().getName()).rsplit(".", 1)[-1]
-            return name == "TL_messageActionStarGiftUnique"
+            name = str(action.getClass().getName())
+            # TL message actions are nested Java classes (TLRPC$...).
+            return name.endswith("TL_messageActionStarGiftUnique")
         except Exception:
             return False
 
@@ -2032,8 +2033,9 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             if value is None:
                 return False
-            name = str(value.getClass().getName()).rsplit(".", 1)[-1]
-            return name in ("TL_starGiftUnique", "starGiftUnique")
+            name = str(value.getClass().getName())
+            # TL_stars.TL_starGiftUnique is also a nested Java class (TL_stars$...).
+            return name.endswith("TL_starGiftUnique") or name.endswith("starGiftUnique")
         except Exception:
             return False
 
