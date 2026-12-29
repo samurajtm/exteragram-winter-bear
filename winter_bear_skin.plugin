@@ -2,7 +2,7 @@ __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
 __description__ = "Отдельные анимированные скины мишки, редкая лента в карточках и локальная цена 50 ⭐."
 __author__ = "samurajtm"
-__version__ = "2.19.0"
+__version__ = "2.20.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -90,6 +90,9 @@ class WinterBearSkinPlugin(BasePlugin):
         self._send_sheet_hooks = 0
         self._chat_action_draw_hooks = 0
         self._chat_action_draw_calls = 0
+        self._message_time_hooks = 0
+        self._message_time_calls = 0
+        self._message_time_hidden = 0
         self._receiver_image_hooks = 0
         self._receiver_image_calls = 0
         self._gift_cell_calls = 0
@@ -146,6 +149,14 @@ class WinterBearSkinPlugin(BasePlugin):
             "onDraw",
             self._before_chat_action_draw,
             "_chat_action_draw_hooks",
+        )
+        # The timestamp is drawn by ChatMessageCell.drawTime, separately from
+        # the gift artwork in ChatActionCell. Skip only the time for our bear gift.
+        self._install_before_hook(
+            "org.telegram.ui.Cells.ChatMessageCell",
+            "drawTime",
+            self._before_chat_message_draw_time,
+            "_message_time_hooks",
         )
 
         self._diagnostic_stage = "Хуки установлены"
@@ -939,21 +950,43 @@ class WinterBearSkinPlugin(BasePlugin):
         self._chat_action_draw_calls += 1
         try:
             cell = param.thisObject
-            message = self._read_field(cell, "currentMessageObject")
-            owner = self._read_field(message, "messageOwner")
-            action = self._read_field(owner, "action")
-            gift = self._read_field(action, "gift")
-            key = self._identity(cell)
-            if self._gift_id(gift) != BEAR_GIFT_ID:
-                previous = self._chat_decorations.pop(key, None)
-                if previous is not None:
-                    self._restore_chat_decoration(previous)
+            # setMessageObject already classifies the cell and caches its gift
+            # decoration. Avoid reflective reads of every unrelated service cell
+            # on every animation frame.
+            decoration = self._chat_decorations.get(self._identity(cell))
+            if decoration is None:
                 return
-            self._apply_chat_rare_badge(cell, message, action)
+            message = decoration.get("message")
+            if message is None:
+                return
+            self._apply_chat_rare_badge(cell, message, None)
         except Exception as e:
             self._diagnostic_stage = "Лента «Редкий» перед отрисовкой сообщения"
             self._record_error(e)
             self.logger.exception("Could not enforce rare ribbon immediately before ChatActionCell drawing")
+
+    def _before_chat_message_draw_time(self, param):
+        self._message_time_calls += 1
+        try:
+            cell = param.thisObject
+            message = self._read_field(cell, "currentMessageObject")
+            if message is None:
+                return
+            owner = self._read_field(message, "messageOwner")
+            action = self._read_field(owner, "action")
+            gift = self._read_field(action, "gift")
+            if self._gift_id(gift) != BEAR_GIFT_ID:
+                return
+
+            # drawTime() is a dedicated rendering method, so skipping it leaves
+            # the gift card, service text, buttons and all ordinary message times intact.
+            param.setResult(None)
+            self._message_time_hidden += 1
+            self._last_event = "Время скрыто у сообщения с подарком-медвежонком"
+        except Exception as e:
+            self._diagnostic_stage = "Скрытие времени у подарка"
+            self._record_error(e)
+            self.logger.exception("Could not hide timestamp on the bear gift message")
 
     def _restore_chat_decoration(self, decoration):
         cell = decoration.get("cell")
@@ -1271,6 +1304,8 @@ class WinterBearSkinPlugin(BasePlugin):
             f"Загрузок/сборок TGS: {self._download_count}\n"
             f"Хуки: GiftCell={self._gift_cell_hooks}; ChatActionCell={self._chat_action_hooks}; "
             f"ChatActionCell.onDraw={self._chat_action_draw_hooks}; "
+            f"ChatMessageCell.drawTime={self._message_time_hooks} "
+            f"(скрыто {self._message_time_hidden}); "
             f"StarGiftSheet.TopView={self._star_top_view_hooks}; SendGiftSheet={self._send_sheet_hooks}"
         )
         return [
@@ -1317,6 +1352,7 @@ class WinterBearSkinPlugin(BasePlugin):
             f"ChatActionCell hooks/calls: {self._chat_action_hooks}/{self._chat_action_calls}\n"
             f"ImageReceiver.setImageBitmap hooks/calls: {self._receiver_image_hooks}/{self._receiver_image_calls}\\n"
             f"ChatActionCell onDraw hooks/calls: {self._chat_action_draw_hooks}/{self._chat_action_draw_calls}\n"
+            f"ChatMessageCell.drawTime hooks/calls/hidden: {self._message_time_hooks}/{self._message_time_calls}/{self._message_time_hidden}\n"
             f"StarGiftSheet.TopView hooks/calls: {self._star_top_view_hooks}/{self._star_top_view_calls}\n"
             f"SendGiftSheet hooks/calls: {self._send_sheet_hooks}/{self._send_button_calls}\n"
             f"Мишек в каталоге: {self._bear_catalog}; в сообщениях: {self._bear_messages}\n"
