@@ -2252,42 +2252,9 @@ class WinterBearSkinPlugin(BasePlugin):
                                 pass
                         return
 
-            # setImageBitmapByKey can replace the selected bear with Telegram's
-            # late TGS decode. Re-apply our drawable as soon as that decode lands.
+            # Re-apply the selected bear if Telegram replaced its drawable.
+            # All other receivers keep Telegram's native crossfade and draw path.
             self._reapply_skin_for_receiver(receiver, loaded)
-
-            # Keep Telegram's own ImageReceiver crossfade. Do not install a
-            # global draw hook just to manage a custom fade on every image.
-            return
-
-            if state is None or state.get("active"):
-                return
-
-            cell = state.get("cell")
-            message = self._read_field(cell, "currentMessageObject")
-            if self._gift_sticker_message_token(message) != state.get("token"):
-                self._gift_sticker_fade_states.pop(receiver_key, None)
-                return
-
-            original_duration = int(
-                self._read_field(receiver, "crossfadeDuration", 150)
-            )
-            original_manual = bool(
-                self._read_field(receiver, "manualAlphaAnimator", False)
-            )
-            state["original_crossfade_duration"] = original_duration
-            state["original_manual_alpha"] = original_manual
-            state["active"] = True
-            try:
-                receiver.setManualAlphaAnimator(False)
-                receiver.setCrossfadeDuration(GIFT_STICKER_FADE_IN_MS)
-                receiver.setCurrentAlpha(0.0)
-                receiver.invalidate()
-            except Exception:
-                self._restore_gift_sticker_fade_state(state, reset_alpha=True)
-                state["active"] = False
-                raise
-            self._gift_sticker_fade_started += 1
         except Exception:
             self._gift_sticker_fade_failures += 1
             if self._gift_sticker_fade_failures <= 5:
