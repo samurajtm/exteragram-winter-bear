@@ -2233,22 +2233,19 @@ class WinterBearSkinPlugin(BasePlugin):
             self._prioritize_unique_gift_receiver(receiver)
             if len(args) == 9:
                 # 9-arg overload: args[0:2] are the real NFT document.
-                # Remove both fallback layers (raster silhouette and SVG silhouette).
-                args[2] = None
-                args[3] = None
-                args[4] = None
+                # Keep Telegram's real raster + SVG previews visible while the full
+                # WebM/model is downloaded. These are the initial artwork, not fake gifts.
+                pass
             elif len(args) == 11:
                 # 11-arg delegate: args[2:4] are the real NFT document.
-                # Remove only thumbLocation/thumbFilter/svgThumb; preserve the model itself.
-                args[4] = None
-                args[5] = None
-                args[6] = None
+                # Preserve args[4:7] (the actual preview layers) unchanged.
+                pass
             else:
                 return
             self._nft_placeholder_suppressed = getattr(
                 self, "_nft_placeholder_suppressed", 0
-            ) + 1
-            self._last_event = "NFT: скрыты обе заглушки; показывается только оригинальный документ"
+            )
+            self._last_event = "NFT: сохранены штатные миниатюры; оригинальная модель загружается заранее"
         except Exception:
             self.logger.exception("Could not remove the generated NFT SVG silhouette")
 
