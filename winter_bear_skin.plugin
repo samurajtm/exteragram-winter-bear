@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, отключение SVG-силуэта NFT с сохранением реальной миниатюры и нативное плавное конфетти."
+__description__ = "Скины мишки, отключение всех preview-заглушек NFT и ограничение частиц конфетти без покадровых хуков."
 __author__ = "samurajtm"
-__version__ = "2.33.0"
+__version__ = "2.34.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -32,11 +32,11 @@ FIREWORKS_CLASS = "org.telegram.ui.Components.FireworksOverlay"
 CHAT_UTILS_CLASS = "com.exteragram.messenger.utils.chats.ChatUtils"
 # Keep initial particles above FireworksOverlay's particlesCount / 2 threshold
 # (25 on low-end devices, 30 otherwise), or startFall() never runs.
-INITIAL_PARTICLE_LIMIT = 50
-TOTAL_PARTICLE_LIMIT = 64
+INITIAL_PARTICLE_LIMIT = 36
+TOTAL_PARTICLE_LIMIT = 56
 PARTICLE_SIZE_SCALE = 0.68
 PARTICLE_DRIFT_SCALE = 0.82
-CAPTURE_INITIAL_PARTICLE_LIMIT = 42
+CAPTURE_INITIAL_PARTICLE_LIMIT = 36
 CAPTURE_TOTAL_PARTICLE_LIMIT = 56
 CAPTURE_PARTICLE_SIZE_SCALE = 0.62
 CAPTURE_PARTICLE_DRIFT_SCALE = 0.76
@@ -147,6 +147,7 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_nft_entry_animations = {}
         self._nft_image_receivers = {}
         self._nft_image_set_hooks = 0
+        self._nft_placeholder_suppressed = 0
         self._gift_nft_entry_animation_count = 0
         self._gift_nft_entry_animation_failures = 0
         self._gift_sticker_track_hooks = 0
@@ -349,23 +350,53 @@ class WinterBearSkinPlugin(BasePlugin):
         return bool(getattr(self, "_upward_loop_mode", False))
 
     def _install_gift_effect_hooks(self):
-        # FireworksOverlay is already a native Java animation with a hardware
-        # layer. Do not intercept start/startFall, trim its ArrayList, reflect
-        # over every particle, or run Python callbacks from its animation path.
-        # Those modifications added work on the UI thread and made the effect
-        # less smooth than Telegram's own 60 + 30 particle implementation.
+        # The stock overlay adds roughly 60 particles, then another 30.
+        # Its onDraw walks and updates every particle on the UI thread.
+        # Keep a small burst above the built-in startFall threshold and cap
+        # the complete burst. No hooks run from draw/onDraw or Particle.draw.
         try:
-            self._fireworks_clock = None
             self._java_system = jclass("java.lang.System")
+            self._fireworks_start_counts = {}
+            self._fireworks_fall_counts = {}
+            start_method = get_method(FIREWORKS_CLASS, "start", "boolean")
+            fall_method = get_method(FIREWORKS_CLASS, "startFall")
+            if start_method is None or fall_method is None:
+                raise RuntimeError("FireworksOverlay start(boolean)/startFall methods not found")
+            start_handle = self.hook_method(start_method, after=self._after_fireworks_start_light)
+            fall_handle = self.hook_method(fall_method, after=self._after_fireworks_fall_light)
+            self._fireworks_hooks = int(bool(start_handle)) + int(bool(fall_handle))
+            self._fireworks_start_hooks = int(bool(start_handle))
+            self._fireworks_fall_hooks = int(bool(fall_handle))
+            if self._fireworks_hooks != 2:
+                raise RuntimeError(
+                    f"FireworksOverlay hooks incomplete: {self._fireworks_hooks}/2"
+                )
+            self.logger.info(
+                "Gift confetti optimized: initial_limit=%s total_limit=%s draw_hooks=0",
+                INITIAL_PARTICLE_LIMIT,
+                TOTAL_PARTICLE_LIMIT,
+            )
+        except Exception as e:
+            self._fireworks_hooks = 0
+            self._fireworks_start_hooks = 0
+            self._fireworks_fall_hooks = 0
+            self._diagnostic_stage = "Оптимизация конфетти"
+            self._record_error(e)
+            self.logger.exception("Could not install lightweight FireworksOverlay particle caps")
+
+    def _after_fireworks_start_light(self, param):
+        try:
+            self._trim_fireworks(param.thisObject, INITIAL_PARTICLE_LIMIT)
+            self._fireworks_calls += 1
         except Exception:
-            self._fireworks_clock = None
-            self._java_system = None
-        self._fireworks_hooks = 0
-        self._fireworks_start_hooks = 0
-        self._fireworks_fall_hooks = 0
-        self.logger.info(
-            "Gift confetti: native FireworksOverlay path enabled; Python particle hooks disabled"
-        )
+            self.logger.exception("Could not cap initial gift confetti particles")
+
+    def _after_fireworks_fall_light(self, param):
+        try:
+            self._trim_fireworks(param.thisObject, TOTAL_PARTICLE_LIMIT)
+            self._fireworks_calls += 1
+        except Exception:
+            self.logger.exception("Could not cap falling gift confetti particles")
 
     def _install_fireworks_particle_fade_hooks(self, fireworks_class):
         try:
@@ -1942,19 +1973,21 @@ class WinterBearSkinPlugin(BasePlugin):
             if receiver_key not in self._nft_image_receivers:
                 return
             args = param.args
-            # StarsIntroActivity.setGiftImage(receiver, document, size) supplies
-            # the real document thumb plus a generated SvgDrawable placeholder.
-            # Drop only the SVG: the real thumbnail remains available during
-            # the TGS download, so the NFT does not render as a gray silhouette.
+            # For this exact unique-gift receiver, remove BOTH preview sources:
+            # the document thumb at args[2] and the generated SVG at args[4].
+            # The thumb itself can be the gray silhouette, so removing only the
+            # SVG fallback still leaves the silhouette visible as first frame.
+            # Keep args[0] (full document location) untouched: ImageReceiver
+            # loads and renders the actual animated NFT document.
             if args is None or len(args) < 9:
                 return
-            placeholder = args[4]
-            if placeholder is None:
-                return
-            placeholder_name = str(placeholder.getClass().getName())
-            if "SvgDrawable" in placeholder_name:
-                args[4] = None
-                self._last_event = "NFT: SVG-силуэт отключён, реальная миниатюра сохранена"
+            args[2] = None
+            args[3] = None
+            args[4] = None
+            self._nft_placeholder_suppressed = getattr(
+                self, "_nft_placeholder_suppressed", 0
+            ) + 1
+            self._last_event = "NFT: preview/thumb отключены; загружается полный документ"
         except Exception:
             self.logger.exception("Could not remove the generated NFT SVG silhouette")
 
