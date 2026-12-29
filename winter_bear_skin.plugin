@@ -1,6 +1,6 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление входящих подарков."
+__description__ = "Скины мишки, скрытие времени у подарков, плавное конфетти и появление анимации подарков."
 __author__ = "samurajtm"
 __version__ = "2.28.0"
 __icon__ = "exteraPlugins/1"
@@ -1901,7 +1901,14 @@ class WinterBearSkinPlugin(BasePlugin):
                 return
 
             # Star gifts use RLottie/TGS. Ignore raster thumbnails and only
-            # start the image transition once the actual animated sticker exists.
+            # start the image transition for the actual animated sticker payload.
+            args = param.args
+            loaded = args[0] if args is not None and len(args) else None
+            if loaded is None:
+                return
+            loaded_class = str(loaded.getClass().getName())
+            if not loaded_class.endswith("RLottieDrawable"):
+                return
             if receiver.getLottieAnimation() is None:
                 return
 
@@ -1913,11 +1920,16 @@ class WinterBearSkinPlugin(BasePlugin):
             )
             state["original_crossfade_duration"] = original_duration
             state["original_manual_alpha"] = original_manual
-            receiver.setManualAlphaAnimator(False)
-            receiver.setCrossfadeDuration(GIFT_STICKER_FADE_IN_MS)
-            receiver.setCurrentAlpha(0.0)
-            receiver.invalidate()
             state["active"] = True
+            try:
+                receiver.setManualAlphaAnimator(False)
+                receiver.setCrossfadeDuration(GIFT_STICKER_FADE_IN_MS)
+                receiver.setCurrentAlpha(0.0)
+                receiver.invalidate()
+            except Exception:
+                self._restore_gift_sticker_fade_state(state, reset_alpha=True)
+                state["active"] = False
+                raise
             self._gift_sticker_fade_started += 1
         except Exception:
             self._gift_sticker_fade_failures += 1
