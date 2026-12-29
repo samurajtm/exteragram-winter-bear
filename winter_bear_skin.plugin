@@ -2221,8 +2221,9 @@ class WinterBearSkinPlugin(BasePlugin):
             if args is not None and len(args) > 1 and args[1] is not None:
                 return
             receiver = param.thisObject
-            self._ensure_skin_animation_running(receiver)
             receiver_key = self._identity(receiver)
+            if receiver_key in self._gift_sticker_fade_states:
+                self._ensure_skin_animation_running(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
             if state is None or not state.get("active"):
                 return
@@ -2246,7 +2247,9 @@ class WinterBearSkinPlugin(BasePlugin):
     def _after_receiver_attached(self, param):
         self._receiver_attach_calls += 1
         try:
-            self._ensure_skin_animation_running(param.thisObject)
+            receiver = param.thisObject
+            if self._identity(receiver) in self._gift_sticker_fade_states:
+                self._ensure_skin_animation_running(receiver)
         except Exception:
             self.logger.exception("Could not resume the selected bear after ImageReceiver attachment")
 
@@ -2541,7 +2544,15 @@ class WinterBearSkinPlugin(BasePlugin):
                 states = list(self._states.values())
             if states:
                 try:
-                    self._ensure_asset(states[0]["view"].getContext())
+                    first_state = states[0]
+                    first_view = first_state["view"]
+                    context_view = (
+                        self._read_field(first_view, "view")
+                        if first_state.get("kind") == "unique-gift-layout"
+                        else first_view
+                    )
+                    if context_view is not None:
+                        self._ensure_asset(context_view.getContext())
                 except Exception as e:
                     self._record_error(e)
         run_on_ui_thread(self._apply_pending)
