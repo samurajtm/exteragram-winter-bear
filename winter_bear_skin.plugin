@@ -1,8 +1,8 @@
 __id__ = "winter_bear_skin"
 __name__ = "Winter Bear Skin"
-__description__ = "Скины мишки, скрытие NFT-силуэта до декодирования изображения и плавное появление; конфетти без покадровых перехватов."
+__description__ = "Скины мишки, отключение SVG-силуэта NFT с сохранением реальной миниатюры и нативное плавное конфетти."
 __author__ = "samurajtm"
-__version__ = "2.32.0"
+__version__ = "2.33.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -145,7 +145,8 @@ class WinterBearSkinPlugin(BasePlugin):
         self._gift_entry_animation_failures = 0
         self._gift_sticker_fade_states = {}
         self._gift_nft_entry_animations = {}
-        self._nft_hidden_receivers = {}
+        self._nft_image_receivers = {}
+        self._nft_image_set_hooks = 0
         self._gift_nft_entry_animation_count = 0
         self._gift_nft_entry_animation_failures = 0
         self._gift_sticker_track_hooks = 0
@@ -207,6 +208,15 @@ class WinterBearSkinPlugin(BasePlugin):
             "setImageBitmap",
             self._after_receiver_image,
             "_receiver_image_hooks",
+        )
+        # Unique gifts pass a generated SVG silhouette as ImageReceiver's
+        # fifth setImage argument. Remove only that placeholder for the NFT
+        # receiver; keep the real document thumbnail and animation pipeline.
+        self._install_before_hook(
+            "org.telegram.messenger.ImageReceiver",
+            "setImage",
+            self._before_unique_gift_image_set,
+            "_nft_image_set_hooks",
         )
         self._install_hook(
             "org.telegram.ui.Gifts.GiftSheet$GiftCell",
@@ -339,59 +349,22 @@ class WinterBearSkinPlugin(BasePlugin):
         return bool(getattr(self, "_upward_loop_mode", False))
 
     def _install_gift_effect_hooks(self):
-        fireworks_class = find_class(FIREWORKS_CLASS)
-        if fireworks_class is None:
-            self.logger.warning("FireworksOverlay not found; gift effects were left unchanged")
-            return
-
-        # Per-particle draw hooks are deliberately disabled. Calling Python
-        # twice for every confetti particle on every frame caused UI jank.
-        hooks_installed = 0
-        start_method = get_method(FIREWORKS_CLASS, "start", "boolean")
-        if start_method is not None and self.hook_method(
-            start_method, after=self._after_fireworks_start
-        ):
-            hooks_installed += 1
-        self._install_before_hook(
-            FIREWORKS_CLASS,
-            "start",
-            self._before_fireworks_start,
-            "_fireworks_start_hooks",
-        )
-
-        fall_method = get_method(FIREWORKS_CLASS, "startFall")
-        if fall_method is not None and self.hook_method(
-            fall_method, after=self._after_fireworks_fall
-        ):
-            hooks_installed += 1
-        self._install_before_hook(
-            FIREWORKS_CLASS,
-            "startFall",
-            self._before_fireworks_fall,
-            "_fireworks_fall_hooks",
-        )
-
-        # Keep FireworksOverlay's native onDraw() untouched. A Python hook
-        # here runs every frame and its timing rewrite caused extra frame cost.
+        # FireworksOverlay is already a native Java animation with a hardware
+        # layer. Do not intercept start/startFall, trim its ArrayList, reflect
+        # over every particle, or run Python callbacks from its animation path.
+        # Those modifications added work on the UI thread and made the effect
+        # less smooth than Telegram's own 60 + 30 particle implementation.
         try:
             self._fireworks_clock = None
             self._java_system = jclass("java.lang.System")
         except Exception:
             self._fireworks_clock = None
             self._java_system = None
-
-        self._fireworks_hooks = hooks_installed
+        self._fireworks_hooks = 0
+        self._fireworks_start_hooks = 0
+        self._fireworks_fall_hooks = 0
         self.logger.info(
-            "Gift confetti optimization installed hooks=%s draw_hooks=%s loop_draw_hooks=%s capture_limits=%s/%s normal_limits=%s/%s capture_mode=%s upward_loop=%s",
-            hooks_installed,
-            self._fireworks_draw_hooks,
-            self._fireworks_draw_after_hooks,
-            CAPTURE_INITIAL_PARTICLE_LIMIT,
-            CAPTURE_TOTAL_PARTICLE_LIMIT,
-            INITIAL_PARTICLE_LIMIT,
-            TOTAL_PARTICLE_LIMIT,
-            self._capture_mode_enabled(),
-            self._upward_loop_enabled(),
+            "Gift confetti: native FireworksOverlay path enabled; Python particle hooks disabled"
         )
 
     def _install_fireworks_particle_fade_hooks(self, fireworks_class):
@@ -1947,32 +1920,43 @@ class WinterBearSkinPlugin(BasePlugin):
         try:
             args = param.args
             message = args[0] if args is not None and len(args) else None
-            if not self._is_unique_star_gift(message):
-                return
             layout = param.thisObject
             receiver = self._read_field(layout, "imageReceiver")
+            if receiver is None:
+                return
+            receiver_key = self._identity(receiver)
+            if not self._is_unique_star_gift(message):
+                self._nft_image_receivers.pop(receiver_key, None)
+                return
             self._prioritize_unique_gift_receiver(receiver)
-            # Never let Telegram's generated NFT silhouette flash on screen.
-            # Keep this receiver transparent until its first decoded image is ready.
-            if receiver is not None:
-                try:
-                    receiver_key = self._identity(receiver)
-                    self._nft_hidden_receivers[receiver_key] = receiver
-                    if len(self._nft_hidden_receivers) > 96:
-                        stale_key = next(iter(self._nft_hidden_receivers))
-                        stale_receiver = self._nft_hidden_receivers.pop(stale_key, None)
-                        if stale_receiver is not None:
-                            try:
-                                stale_receiver.setCurrentAlpha(1.0)
-                                stale_receiver.invalidate()
-                            except Exception:
-                                pass
-                    receiver.setCurrentAlpha(0.0)
-                    receiver.invalidate()
-                except Exception:
-                    pass
+            self._nft_image_receivers[receiver_key] = receiver
+            if len(self._nft_image_receivers) > 96:
+                self._nft_image_receivers.pop(next(iter(self._nft_image_receivers)))
         except Exception:
-            self.logger.exception("Could not prepare the NFT receiver before its image is set")
+            self.logger.exception("Could not prepare the NFT image receiver")
+
+    def _before_unique_gift_image_set(self, param):
+        try:
+            receiver = param.thisObject
+            receiver_key = self._identity(receiver)
+            if receiver_key not in self._nft_image_receivers:
+                return
+            args = param.args
+            # StarsIntroActivity.setGiftImage(receiver, document, size) supplies
+            # the real document thumb plus a generated SvgDrawable placeholder.
+            # Drop only the SVG: the real thumbnail remains available during
+            # the TGS download, so the NFT does not render as a gray silhouette.
+            if args is None or len(args) < 9:
+                return
+            placeholder = args[4]
+            if placeholder is None:
+                return
+            placeholder_name = str(placeholder.getClass().getName())
+            if "SvgDrawable" in placeholder_name:
+                args[4] = None
+                self._last_event = "NFT: SVG-силуэт отключён, реальная миниатюра сохранена"
+        except Exception:
+            self.logger.exception("Could not remove the generated NFT SVG silhouette")
 
     def _after_unique_gift_layout_set(self, param):
         self._star_unique_layout_calls += 1
@@ -2233,15 +2217,6 @@ class WinterBearSkinPlugin(BasePlugin):
 
             receiver_key = self._identity(receiver)
             state = self._gift_sticker_fade_states.get(receiver_key)
-            if receiver_key in self._nft_hidden_receivers:
-                # The decoded image is now available; reveal the receiver,
-                # never the generated silhouette used while it was loading.
-                self._nft_hidden_receivers.pop(receiver_key, None)
-                try:
-                    receiver.setCurrentAlpha(1.0)
-                    receiver.invalidate()
-                except Exception:
-                    pass
             if state is not None and state.get("unique"):
                 self._animate_unique_nft_entry(state)
 
@@ -2779,13 +2754,7 @@ class WinterBearSkinPlugin(BasePlugin):
             self._record_error(e)
 
     def on_plugin_unload(self):
-        for receiver in list(self._nft_hidden_receivers.values()):
-            try:
-                receiver.setCurrentAlpha(1.0)
-                receiver.invalidate()
-            except Exception:
-                pass
-        self._nft_hidden_receivers.clear()
+        self._nft_image_receivers.clear()
 
         for state in list(self._gift_entry_animations.values()):
             view = state.get("view")
